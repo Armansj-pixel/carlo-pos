@@ -7,9 +7,11 @@
   <title>Carlo Commerce</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
   <style>
     body { background: #020617; color: #f1f5f9; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
+    .qr-box svg { width: 100%; height: auto; display: block; }
     @keyframes alarmFlash {
       0%, 100% { box-shadow: inset 0 0 0 6px #ef4444, 0 0 50px rgba(239, 68, 68, 0.75); border-color: #f87171; }
       50% { box-shadow: inset 0 0 0 6px #facc15, 0 0 70px rgba(250, 204, 21, 0.65); border-color: #fde047; }
@@ -79,11 +81,19 @@
   };
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : "r-" + Date.now() + "-" + Math.random().toString(16).slice(2));
 
+  function renderQrSvg(text) {
+    if (!text || typeof window.qrcode !== "function") return "";
+    try {
+      const qr = window.qrcode(0, "M");
+      qr.addData(String(text));
+      qr.make();
+      return qr.createSvgTag({ scalable: true, margin: 2 });
+    } catch (_) { return ""; }
+  }
+
   function ageOf(iso, nowMs = Date.now()) {
     const diffSec = Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 1000));
-    const min = Math.floor(diffSec / 60);
-    const sec = diffSec % 60;
-    return { minutes: min, label: `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}` };
+    return { minutes: Math.floor(diffSec / 60), label: `${String(Math.floor(diffSec / 60)).padStart(2, "0")}:${String(diffSec % 60).padStart(2, "0")}` };
   }
 
   function badgeHtml(text, tone = "slate") {
@@ -118,9 +128,7 @@
 
   /* ───────────────────────── LOUD EMERGENCY ALARM ENGINE ───────────────────────── */
   const AlarmEngine = (() => {
-    let ctx = null;
-    let master = null;
-    let loopTimer = null;
+    let ctx = null, master = null, loopTimer = null;
 
     function ensureContext() {
       if (!ctx) {
@@ -128,39 +136,24 @@
         if (!AC) return null;
         ctx = new AC();
         const boost = ctx.createBiquadFilter();
-        boost.type = "peaking";
-        boost.frequency.value = 2400;
-        boost.Q.value = 1.1;
-        boost.gain.value = 9;
-
+        boost.type = "peaking"; boost.frequency.value = 2400; boost.Q.value = 1.1; boost.gain.value = 9;
         const comp = ctx.createDynamicsCompressor();
-        comp.threshold.value = -14;
-        comp.knee.value = 6;
-        comp.ratio.value = 14;
-        comp.attack.value = 0.002;
-        comp.release.value = 0.12;
-
-        master = ctx.createGain();
-        master.gain.value = 0.98;
-        master.connect(boost);
-        boost.connect(comp);
-        comp.connect(ctx.destination);
+        comp.threshold.value = -14; comp.knee.value = 6; comp.ratio.value = 14; comp.attack.value = 0.002; comp.release.value = 0.12;
+        master = ctx.createGain(); master.gain.value = 0.98;
+        master.connect(boost); boost.connect(comp); comp.connect(ctx.destination);
       }
       return ctx;
     }
 
     async function unlock() {
-      const c = ensureContext();
-      if (!c) return false;
+      const c = ensureContext(); if (!c) return false;
       try {
         if (c.state === "suspended") await c.resume();
         const wasLocked = !state.alarm.unlocked;
         state.alarm.unlocked = c.state === "running";
         if (wasLocked && state.alarm.unlocked && state.boot === "ready") updateHeaderAlarmUi();
         return state.alarm.unlocked;
-      } catch (_) {
-        return false;
-      }
+      } catch (_) { return false; }
     }
 
     function playEmergencyBurst() {
@@ -170,7 +163,6 @@
         return;
       }
       try { navigator.vibrate?.([350, 120, 350, 120]); } catch (_) {}
-
       const now = c.currentTime + 0.01;
       const pattern = [
         { f1: 980, f2: 1960, dur: 0.21, gap: 0.02 },
@@ -187,19 +179,10 @@
         g.gain.linearRampToValueAtTime(0.001, t + step.dur);
         g.connect(master);
 
-        const o1 = c.createOscillator();
-        o1.type = "sawtooth";
-        o1.frequency.setValueAtTime(step.f1, t);
-        const g1 = c.createGain();
-        g1.gain.value = 0.72;
-        o1.connect(g1); g1.connect(g);
-
-        const o2 = c.createOscillator();
-        o2.type = "square";
-        o2.frequency.setValueAtTime(step.f2, t);
-        const g2 = c.createGain();
-        g2.gain.value = 0.38;
-        o2.connect(g2); g2.connect(g);
+        const o1 = c.createOscillator(); o1.type = "sawtooth"; o1.frequency.setValueAtTime(step.f1, t);
+        const g1 = c.createGain(); g1.gain.value = 0.72; o1.connect(g1); g1.connect(g);
+        const o2 = c.createOscillator(); o2.type = "square"; o2.frequency.setValueAtTime(step.f2, t);
+        const g2 = c.createGain(); g2.gain.value = 0.38; o2.connect(g2); g2.connect(g);
 
         o1.start(t); o1.stop(t + step.dur + 0.01);
         o2.start(t); o2.stop(t + step.dur + 0.01);
@@ -208,14 +191,10 @@
     }
 
     function start() {
-      if (!state.alarm.enabled || state.alarm.silenced) return;
-      if (loopTimer) return;
+      if (!state.alarm.enabled || state.alarm.silenced || loopTimer) return;
       playEmergencyBurst();
       loopTimer = setInterval(() => {
-        if (!state.alarm.enabled || state.alarm.silenced || state.alarm.queue.length === 0) {
-          stop();
-          return;
-        }
+        if (!state.alarm.enabled || state.alarm.silenced || state.alarm.queue.length === 0) { stop(); return; }
         playEmergencyBurst();
       }, 1050);
     }
@@ -230,47 +209,28 @@
 
   const unlockOnce = () => {
     AlarmEngine.unlock().then(ok => {
-      if (ok && state.alarm.queue.length > 0 && state.alarm.enabled && !state.alarm.silenced) {
-        AlarmEngine.start();
-      }
+      if (ok && state.alarm.queue.length > 0 && state.alarm.enabled && !state.alarm.silenced) AlarmEngine.start();
     });
   };
   window.addEventListener("pointerdown", unlockOnce, { passive: true });
   window.addEventListener("keydown", unlockOnce, { passive: true });
 
   /* ───────────────────────── GLOBAL STATE ───────────────────────── */
-  let savedAlarm = true;
-  let savedPaidOnly = false;
+  let savedAlarm = true, savedPaidOnly = false;
   try {
     if (localStorage.getItem(ALARM_ENABLED_KEY) === "0") savedAlarm = false;
     if (localStorage.getItem(ALARM_PAID_ONLY_KEY) === "1") savedPaidOnly = true;
   } catch (_) {}
 
+  let posQrisTimer = null;
+
   const state = {
-    boot: "loading",
-    bootError: "",
-    authMode: "login",
-    authMsg: "",
-    authError: "",
-    authBusy: false,
-    user: null,
-    memberships: [],
-    activeId: null,
-    route: "overview",
-    cleanup: null,
-    globalCleanup: null,
+    boot: "loading", bootError: "", authMode: "login", authMsg: "", authError: "", authBusy: false,
+    user: null, memberships: [], activeId: null, route: "overview", cleanup: null, globalCleanup: null,
 
     alarm: {
-      enabled: savedAlarm,
-      paidOnly: savedPaidOnly,
-      unlocked: false,
-      silenced: false,
-      initialized: false,
-      seenIds: new Set(),
-      localCreatedIds: new Set(),
-      queue: [],
-      busy: false,
-      error: ""
+      enabled: savedAlarm, paidOnly: savedPaidOnly, unlocked: false, silenced: false,
+      initialized: false, seenIds: new Set(), localCreatedIds: new Set(), queue: [], busy: false, error: ""
     },
 
     shop: {
@@ -288,7 +248,7 @@
       loading: true, error: "", products: [], categories: [], methods: [], shift: null, shiftCash: 0,
       cat: "all", search: "", cart: [], channel: "walk_in", orderType: "takeaway",
       customer: "", phone: "", address: "", discMode: "rp", discVal: "",
-      clientRef: uuid(), receipt: null, modal: null, modalError: "", busy: false,
+      clientRef: uuid(), receipt: null, qris: null, modal: null, modalError: "", busy: false,
       methodCode: "cash", tendered: "", openingCash: "200000", countedCash: "", moveAmount: "", moveNote: ""
     },
 
@@ -318,11 +278,88 @@
     return em ? em.split("@")[0] : "Kasir";
   };
 
-  // Validasi pembayaran: hanya order LUNAS atau TUNAI terkonfirmasi yang siap masuk dapur & memicu alarm
   function isOrderPaymentValidated(o) {
     if (o.payment_status === "paid") return true;
     if (!state.alarm.paidOnly && o.payment_method === "cash") return true;
     return false;
+  }
+
+  /* ───────────────────────── POS QRIS GATEWAY HELPERS ───────────────────────── */
+  function stopPosQrisWatcher() {
+    if (posQrisTimer) { clearInterval(posQrisTimer); posQrisTimer = null; }
+  }
+
+  async function checkPosQrisPaid(manual = false) {
+    const q = state.pos.qris;
+    if (!q || !q.orderId) return;
+    if (manual) { q.checking = true; q.error = ""; renderModal(); }
+    try {
+      const { data, error } = await sb
+        .from("orders")
+        .select("payment_status,status")
+        .eq("id", q.orderId)
+        .eq("tenant_id", tenantId())
+        .maybeSingle();
+      if (error) throw error;
+      if (data && data.payment_status === "paid") {
+        stopPosQrisWatcher();
+        const rcRes = await sb.from("receipts")
+          .select("id,receipt_number")
+          .eq("order_id", q.orderId)
+          .eq("tenant_id", tenantId())
+          .eq("receipt_type", "sale")
+          .limit(1).maybeSingle();
+        if (state.pos.receipt) {
+          state.pos.receipt.pending = false;
+          if (rcRes.data) {
+            state.pos.receipt.receiptId = rcRes.data.id;
+            state.pos.receipt.receiptNumber = rcRes.data.receipt_number;
+          }
+        }
+        state.pos.qris = null;
+        state.pos.modal = "receipt";
+        renderModal();
+        loadPos();
+        return;
+      }
+      if (manual) q.error = "Pembayaran belum masuk. Tunggu beberapa detik setelah pelanggan scan QRIS.";
+    } catch (err) {
+      if (manual) q.error = err.message || "Gagal memeriksa status pembayaran";
+    }
+    if (manual && state.pos.qris) { state.pos.qris.checking = false; renderModal(); }
+  }
+
+  function startPosQrisWatcher() {
+    stopPosQrisWatcher();
+    posQrisTimer = setInterval(() => checkPosQrisPaid(false), 4000);
+  }
+
+  async function requestPosGatewayQris(orderId, orderNumber, phone) {
+    const apiUrl = activeMembership()?.tenant?.public_order_api_url;
+    if (!apiUrl) {
+      return { ok: false, error: "URL Web App Apps Script belum diisi di menu Pengaturan (wajib untuk menampilkan QRIS BorderPay)." };
+    }
+    try {
+      const res = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "pos_payment",
+          tenant_id: tenantId(),
+          order_id: orderId,
+          order_number: orderNumber,
+          payment_choice: "QRIS",
+          customer_phone: phone || ""
+        })
+      });
+      const data = await res.json();
+      if (!data.ok || !data.payment?.ok) {
+        return { ok: false, error: data.error || data.payment?.message || "Gagal membuat tagihan QRIS BorderPay" };
+      }
+      return { ok: true, payment: data.payment };
+    } catch (err) {
+      return { ok: false, error: err.message || "Gagal terhubung ke Apps Script / BorderPay" };
+    }
   }
 
   function clearPageSubscriptions() {
@@ -334,10 +371,7 @@
     if (typeof state.globalCleanup === "function") { try { state.globalCleanup(); } catch (_) {} }
     state.globalCleanup = null;
     AlarmEngine.stop();
-    state.alarm.queue = [];
-    state.alarm.seenIds = new Set();
-    state.alarm.initialized = false;
-    state.alarm.error = "";
+    state.alarm.queue = []; state.alarm.seenIds = new Set(); state.alarm.initialized = false; state.alarm.error = "";
     renderIncomingOverlay();
   }
 
@@ -349,14 +383,10 @@
     const { data, error } = await sb
       .from("orders")
       .select("id,order_number,customer_name,customer_phone,delivery_address,source,order_type,status,payment_status,payment_method,total,notes,created_at,order_items(product_name,quantity,note)")
-      .eq("tenant_id", tid)
-      .eq("status", "new")
-      .order("created_at", { ascending: true });
+      .eq("tenant_id", tid).eq("status", "new").order("created_at", { ascending: true });
 
     if (error) return;
     const allNew = (data || []).map(o => ({ ...o, total: Number(o.total) }));
-
-    // Hanya proses order yang pembayarannya sudah tervalidasi (LUNAS atau TUNAI terkonfirmasi)
     const readyList = allNew.filter(isOrderPaymentValidated);
     const activeReadyIds = new Set(readyList.map(o => o.id));
 
@@ -364,8 +394,6 @@
     state.alarm.queue = state.alarm.queue.filter(q => q.isTest || activeReadyIds.has(q.id));
 
     if (!state.alarm.initialized) {
-      // Hanya catat ID yang sudah tervalidasi saat boot; order WA/QRIS yang masih unpaid TIDAK ditandai seen
-      // sehingga begitu dibayar nanti akan langsung memicu alarm
       readyList.forEach(o => state.alarm.seenIds.add(o.id));
       state.alarm.initialized = true;
       return;
@@ -383,8 +411,7 @@
     });
 
     if (added) {
-      state.alarm.silenced = false;
-      state.alarm.error = "";
+      state.alarm.silenced = false; state.alarm.error = "";
       renderIncomingOverlay();
       if (state.alarm.enabled) AlarmEngine.start();
     } else if (state.alarm.queue.length !== beforeLen) {
@@ -397,7 +424,6 @@
     clearGlobalWatcher();
     const tid = tenantId();
     if (!tid || state.boot !== "ready" || !can("owner", "admin", "cashier", "operator")) return;
-
     checkIncomingOrders();
     const debouncedCheck = debounce(checkIncomingOrders, 350);
     const ch = sb.channel(`global-alarm-${tid}`)
@@ -418,10 +444,7 @@
   function renderIncomingOverlay() {
     const root = document.getElementById("incoming-order-root");
     if (!root) return;
-    if (!state.alarm.queue.length) {
-      root.innerHTML = "";
-      return;
-    }
+    if (!state.alarm.queue.length) { root.innerHTML = ""; return; }
 
     const o = state.alarm.queue[0];
     const totalQueue = state.alarm.queue.length;
@@ -444,24 +467,16 @@
               ${state.alarm.silenced ? "🔇 Suara Diam" : "🔇 Diamkan Suara"}
             </button>
           </div>
-
           ${isPaid ? `
             <div class="mt-4 flex items-center gap-2 rounded-2xl border border-emerald-600/70 bg-emerald-950/60 px-4 py-3 text-sm font-bold text-emerald-200">
-              <span class="text-lg">✅</span>
-              <span>PEMBAYARAN LUNAS TERVERIFIKASI${o.payment_method ? ` (${esc(o.payment_method.toUpperCase())})` : ""} — Aman untuk diproses</span>
-            </div>
-          ` : isCodCash ? `
+              <span class="text-lg">✅</span><span>PEMBAYARAN LUNAS TERVERIFIKASI${o.payment_method ? ` (${esc(o.payment_method.toUpperCase())})` : ""} — Aman untuk diproses</span>
+            </div>` : isCodCash ? `
             <div class="mt-4 flex items-center gap-2 rounded-2xl border border-amber-500/70 bg-amber-950/60 px-4 py-3 text-sm font-bold text-amber-200">
-              <span class="text-lg">💵</span>
-              <span>BAYAR TUNAI DI TEMPAT (BELUM LUNAS) — Pelanggan memilih bayar saat ambil/antar</span>
-            </div>
-          ` : `
+              <span class="text-lg">💵</span><span>BAYAR TUNAI DI TEMPAT (BELUM LUNAS) — Pelanggan memilih bayar saat ambil/antar</span>
+            </div>` : `
             <div class="mt-4 flex items-center gap-2 rounded-2xl border border-rose-500/70 bg-rose-950/60 px-4 py-3 text-sm font-bold text-rose-200">
-              <span class="text-lg">⛔</span>
-              <span>PEMBAYARAN BELUM DITERIMA — Jangan diproses sebelum lunas</span>
-            </div>
-          `}
-
+              <span class="text-lg">⛔</span><span>PEMBAYARAN BELUM DITERIMA — Jangan diproses sebelum lunas</span>
+            </div>`}
           <div class="mt-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-4">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
@@ -474,46 +489,25 @@
                 <p class="text-xs text-slate-400">${esc(new Date(o.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }))}</p>
               </div>
             </div>
-
             <div class="mt-3 flex flex-wrap gap-2">
               ${badgeHtml(SOURCE_LABEL[o.source] || o.source, "cyan")}
               ${badgeHtml(TYPE_LABEL[o.order_type] || o.order_type, "slate")}
               ${isPaid ? badgeHtml("SUDAH LUNAS", "emerald") : badgeHtml("TUNAI / BELUM BAYAR", "amber")}
             </div>
-
             <ul class="mt-4 space-y-2 border-t border-slate-800 pt-3">
-              ${(o.order_items || []).map(l => `
-                <li class="flex items-baseline gap-3 text-base">
-                  <span class="w-11 shrink-0 text-xl font-black tabular-nums text-cyan-300">${num(l.quantity)}×</span>
-                  <div class="min-w-0 flex-1">
-                    <p class="font-bold text-white">${esc(l.product_name)}</p>
-                    ${l.note ? `<p class="text-sm text-amber-300">↳ ${esc(l.note)}</p>` : ""}
-                  </div>
-                </li>`).join("")}
+              ${(o.order_items || []).map(l => `<li class="flex items-baseline gap-3 text-base"><span class="w-11 shrink-0 text-xl font-black tabular-nums text-cyan-300">${num(l.quantity)}×</span><div class="min-w-0 flex-1"><p class="font-bold text-white">${esc(l.product_name)}</p>${l.note ? `<p class="text-sm text-amber-300">↳ ${esc(l.note)}</p>` : ""}</div></li>`).join("")}
             </ul>
-
             ${o.notes ? `<p class="mt-3 rounded-xl bg-amber-950/50 px-3 py-2 text-sm font-medium text-amber-200">📝 Catatan: ${esc(o.notes)}</p>` : ""}
             ${o.order_type === "delivery" && o.delivery_address ? `<p class="mt-2 rounded-xl bg-slate-950 px-3 py-2 text-xs text-slate-300">📍 Antar ke: ${esc(o.delivery_address)}</p>` : ""}
           </div>
-
           <div class="mt-3">${errorHtml(state.alarm.error)}</div>
-
           <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
             ${isPaid && !o.isTest ? `
-              <button data-action="alarm-open-orders" ${state.alarm.busy ? "disabled" : ""}
-                class="min-h-16 rounded-2xl border-2 border-slate-600 bg-slate-900 px-4 text-base font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-50">
-                ↩️ KELOLA / REFUND
-              </button>
+              <button data-action="alarm-open-orders" ${state.alarm.busy ? "disabled" : ""} class="min-h-16 rounded-2xl border-2 border-slate-600 bg-slate-900 px-4 text-base font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-50">↩️ KELOLA / REFUND</button>
             ` : `
-              <button data-action="alarm-reject" ${state.alarm.busy ? "disabled" : ""}
-                class="min-h-16 rounded-2xl border-2 border-rose-500/80 bg-rose-950/60 px-4 text-lg font-black text-rose-200 hover:bg-rose-900/70 disabled:opacity-50">
-                ${state.alarm.busy ? "Memproses…" : "❌ TOLAK PESANAN"}
-              </button>
+              <button data-action="alarm-reject" ${state.alarm.busy ? "disabled" : ""} class="min-h-16 rounded-2xl border-2 border-rose-500/80 bg-rose-950/60 px-4 text-lg font-black text-rose-200 hover:bg-rose-900/70 disabled:opacity-50">${state.alarm.busy ? "Memproses…" : "❌ TOLAK PESANAN"}</button>
             `}
-            <button data-action="alarm-accept" ${state.alarm.busy || !canAccept ? "disabled" : ""}
-              class="min-h-16 rounded-2xl bg-emerald-400 px-4 text-lg font-black text-slate-950 shadow-lg shadow-emerald-500/30 hover:bg-emerald-300 disabled:opacity-40">
-              ${state.alarm.busy ? "Memproses…" : isCodCash ? "✅ TERIMA (TUNAI)" : "✅ TERIMA & PROSES"}
-            </button>
+            <button data-action="alarm-accept" ${state.alarm.busy || !canAccept ? "disabled" : ""} class="min-h-16 rounded-2xl bg-emerald-400 px-4 text-lg font-black text-slate-950 shadow-lg shadow-emerald-500/30 hover:bg-emerald-300 disabled:opacity-40">${state.alarm.busy ? "Memproses…" : isCodCash ? "✅ TERIMA (TUNAI)" : "✅ TERIMA & PROSES"}</button>
           </div>
         </div>
       </div>`;
@@ -522,17 +516,9 @@
   function alarmHeaderControlHtml() {
     if (!can("owner", "admin", "cashier", "operator")) return "";
     const a = state.alarm;
-    if (!a.enabled) {
-      return `<button data-action="alarm-toggle" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800">🔇 Alarm Mati</button>`;
-    }
-    if (!a.unlocked) {
-      return `<button data-action="alarm-arm" class="animate-pulse rounded-lg border border-amber-500/70 bg-amber-950/60 px-2.5 py-1.5 text-xs font-bold text-amber-200">⚠️ Aktifkan Suara</button>`;
-    }
-    return `
-      <div class="flex items-center gap-1">
-        <button data-action="alarm-toggle" class="rounded-lg border border-emerald-700/70 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/50">🚨 Alarm ON</button>
-        <button data-action="alarm-test" class="rounded-lg border border-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800" title="Uji suara & popup alarm">Tes</button>
-      </div>`;
+    if (!a.enabled) return `<button data-action="alarm-toggle" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-400 hover:bg-slate-800">🔇 Alarm Mati</button>`;
+    if (!a.unlocked) return `<button data-action="alarm-arm" class="animate-pulse rounded-lg border border-amber-500/70 bg-amber-950/60 px-2.5 py-1.5 text-xs font-bold text-amber-200">⚠️ Aktifkan Suara</button>`;
+    return `<div class="flex items-center gap-1"><button data-action="alarm-toggle" class="rounded-lg border border-emerald-700/70 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/50">🚨 Alarm ON</button><button data-action="alarm-test" class="rounded-lg border border-slate-700 px-2 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Tes</button></div>`;
   }
 
   function updateHeaderAlarmUi() {
@@ -551,28 +537,16 @@
 
   /* ───────────────────────── PUBLIC WEB CATALOG ───────────────────────── */
   async function mountShop(tid) {
-    clearPageSubscriptions();
-    clearGlobalWatcher();
-    state.boot = "shop";
-    state.shop.tenantId = tid;
-    state.shop.loading = true; state.shop.error = ""; state.shop.modal = null;
-    state.shop.result = null; state.shop.liveStatus = null; state.shop.clientRef = uuid();
+    clearPageSubscriptions(); clearGlobalWatcher(); stopPosQrisWatcher();
+    state.boot = "shop"; state.shop.tenantId = tid; state.shop.loading = true; state.shop.error = "";
+    state.shop.modal = null; state.shop.result = null; state.shop.liveStatus = null; state.shop.clientRef = uuid();
     render();
     try {
       const cat = await rpc("get_public_catalog", { p_tenant: tid });
-      state.shop.catalog = cat;
-      document.title = `${cat.tenant_name} — Pesan Online`;
-      state.shop.loading = false;
-      render();
+      state.shop.catalog = cat; document.title = `${cat.tenant_name} — Pesan Online`; state.shop.loading = false; render();
       if (cat.public_order_api_url) loadShopPaymentOptions(cat.public_order_api_url);
-      else {
-        state.shop.payOptions = [{ code: "TUNAI", label: "Tunai (Bayar di Tempat)", group: "cash" }];
-        state.shop.payCode = "TUNAI";
-      }
-    } catch (err) {
-      state.shop.error = err.message || "Gagal memuat katalog toko";
-      state.shop.loading = false; render();
-    }
+      else { state.shop.payOptions = [{ code: "TUNAI", label: "Tunai (Bayar di Tempat)", group: "cash" }]; state.shop.payCode = "TUNAI"; }
+    } catch (err) { state.shop.error = err.message || "Gagal memuat katalog toko"; state.shop.loading = false; render(); }
   }
 
   async function loadShopPaymentOptions(apiUrl) {
@@ -581,12 +555,8 @@
       const sep = apiUrl.includes("?") ? "&" : "?";
       const r = await fetch(`${apiUrl}${sep}action=payment_methods`);
       const d = await r.json();
-      if (d.ok && Array.isArray(d.options) && d.options.length) {
-        state.shop.payOptions = d.options; state.shop.payCode = d.options[0].code;
-      } else {
-        state.shop.payOptions = [{ code: "TUNAI", label: "Tunai (Bayar di Tempat)", group: "cash" }];
-        state.shop.payCode = "TUNAI";
-      }
+      if (d.ok && Array.isArray(d.options) && d.options.length) { state.shop.payOptions = d.options; state.shop.payCode = d.options[0].code; }
+      else { state.shop.payOptions = [{ code: "TUNAI", label: "Tunai (Bayar di Tempat)", group: "cash" }]; state.shop.payCode = "TUNAI"; }
     } catch (_) {
       state.shop.payOptions = [{ code: "QRIS", label: "QRIS", group: "qris" }, { code: "TUNAI", label: "Tunai (Bayar di Tempat)", group: "cash" }];
       state.shop.payCode = "QRIS";
@@ -595,16 +565,8 @@
     if (state.shop.modal === "checkout") renderModal();
   }
 
-  function shopStockLeft(item, inCart) {
-    return item.track_stock && !state.shop.catalog?.allow_negative_stock ? Number(item.stock_qty) - inCart : Infinity;
-  }
-
-  function shopTotals() {
-    return {
-      total: state.shop.cart.reduce((s, l) => s + Number(l.item.price) * l.qty, 0),
-      count: state.shop.cart.reduce((s, l) => s + l.qty, 0)
-    };
-  }
+  function shopStockLeft(item, inCart) { return item.track_stock && !state.shop.catalog?.allow_negative_stock ? Number(item.stock_qty) - inCart : Infinity; }
+  function shopTotals() { return { total: state.shop.cart.reduce((s, l) => s + Number(l.item.price) * l.qty, 0), count: state.shop.cart.reduce((s, l) => s + l.qty, 0) }; }
 
   function renderShopApp() {
     const sh = state.shop; const app = document.getElementById("app");
@@ -628,32 +590,28 @@
       </header>
       <main class="mx-auto max-w-4xl p-4 pb-28">
         ${!apiReady ? `<div class="mb-4 rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-xs text-amber-200">Checkout web belum diaktifkan oleh pemilik toko.</div>` : ""}
-        <div class="mb-3 flex flex-col gap-2 sm:flex-row">
-          <input data-shop-input="search" value="${esc(sh.search)}" placeholder="Cari menu favorit Anda…" class="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm" />
-        </div>
+        <div class="mb-3 flex flex-col gap-2 sm:flex-row"><input data-shop-input="search" value="${esc(sh.search)}" placeholder="Cari menu favorit Anda…" class="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm" /></div>
         ${cats.length ? `<div class="mb-4 flex gap-2 overflow-x-auto pb-1">${[{ id: "all", name: "Semua" }, ...cats].map(k => `<button data-action="shop-cat" data-val="${esc(k.id)}" class="min-h-9 whitespace-nowrap rounded-full px-4 text-sm ${sh.cat === k.id ? "bg-cyan-400 font-semibold text-slate-950" : "border border-slate-700 bg-slate-900 text-slate-300"}">${esc(k.name)}</button>`).join("")}</div>` : ""}
         ${visible.length === 0 ? `<p class="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-500">Menu tidak ditemukan.</p>`
-          : `<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              ${visible.map(it => {
-                const inCart = sh.cart.find(l => l.item.id === it.id)?.qty || 0;
-                const out = it.out_of_stock || shopStockLeft(it, inCart) < 1;
-                return `<div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-2"><span class="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-bold text-slate-400">#${it.menu_no}</span><p class="truncate font-semibold">${esc(it.name)}</p></div>
-                    ${it.description ? `<p class="mt-1 line-clamp-2 text-xs text-slate-400">${esc(it.description)}</p>` : ""}
-                    <p class="mt-2 font-bold tabular-nums text-cyan-300">${esc(money(it.price))}</p>
-                    ${it.track_stock ? `<p class="mt-0.5 text-xs ${it.out_of_stock ? "text-rose-300" : "text-slate-500"}">${it.out_of_stock ? "Stok habis" : `Sisa ${num(it.stock_qty)}`}</p>` : ""}
-                  </div>
-                  <div class="shrink-0">
-                    ${!apiReady ? "" : inCart > 0 ? `<div class="flex items-center gap-2">
-                      <button data-action="shop-qty" data-id="${esc(it.id)}" data-delta="-1" class="h-10 w-10 rounded-xl bg-slate-800 text-lg font-bold hover:bg-slate-700">−</button>
-                      <span class="w-6 text-center font-bold tabular-nums">${num(inCart)}</span>
-                      <button data-action="shop-qty" data-id="${esc(it.id)}" data-delta="1" ${out ? "disabled" : ""} class="h-10 w-10 rounded-xl bg-cyan-400 text-lg font-bold text-slate-950 disabled:opacity-40">+</button>
-                    </div>` : `<button data-action="shop-add" data-id="${esc(it.id)}" ${out ? "disabled" : ""} class="min-h-10 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500">${it.out_of_stock ? "Habis" : "+ Tambah"}</button>`}
-                  </div>
-                </div>`;
-              }).join("")}
-            </div>`}
+          : `<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">${visible.map(it => {
+              const inCart = sh.cart.find(l => l.item.id === it.id)?.qty || 0;
+              const out = it.out_of_stock || shopStockLeft(it, inCart) < 1;
+              return `<div class="flex items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2"><span class="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-bold text-slate-400">#${it.menu_no}</span><p class="truncate font-semibold">${esc(it.name)}</p></div>
+                  ${it.description ? `<p class="mt-1 line-clamp-2 text-xs text-slate-400">${esc(it.description)}</p>` : ""}
+                  <p class="mt-2 font-bold tabular-nums text-cyan-300">${esc(money(it.price))}</p>
+                  ${it.track_stock ? `<p class="mt-0.5 text-xs ${it.out_of_stock ? "text-rose-300" : "text-slate-500"}">${it.out_of_stock ? "Stok habis" : `Sisa ${num(it.stock_qty)}`}</p>` : ""}
+                </div>
+                <div class="shrink-0">
+                  ${!apiReady ? "" : inCart > 0 ? `<div class="flex items-center gap-2">
+                    <button data-action="shop-qty" data-id="${esc(it.id)}" data-delta="-1" class="h-10 w-10 rounded-xl bg-slate-800 text-lg font-bold hover:bg-slate-700">−</button>
+                    <span class="w-6 text-center font-bold tabular-nums">${num(inCart)}</span>
+                    <button data-action="shop-qty" data-id="${esc(it.id)}" data-delta="1" ${out ? "disabled" : ""} class="h-10 w-10 rounded-xl bg-cyan-400 text-lg font-bold text-slate-950 disabled:opacity-40">+</button>
+                  </div>` : `<button data-action="shop-add" data-id="${esc(it.id)}" ${out ? "disabled" : ""} class="min-h-10 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 hover:bg-cyan-300 disabled:bg-slate-800 disabled:text-slate-500">${it.out_of_stock ? "Habis" : "+ Tambah"}</button>`}
+                </div>
+              </div>`;
+            }).join("")}</div>`}
       </main>
       ${apiReady && count > 0 ? `<div class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-800 bg-slate-950/95 p-3 backdrop-blur"><div class="mx-auto max-w-4xl"><button data-action="shop-open-checkout" class="flex min-h-14 w-full items-center justify-between rounded-xl bg-cyan-400 px-5 font-bold text-slate-950 shadow-lg hover:bg-cyan-300"><span>🛒 ${num(count)} item · Lanjut Pesan</span><span class="tabular-nums">${esc(money(total))}</span></button></div></div>` : ""}`;
     renderModal();
@@ -661,14 +619,10 @@
 
   /* ───────────────────────── AUTH & BOOTSTRAP ───────────────────────── */
   async function loadAccount() {
-    clearPageSubscriptions();
-    clearGlobalWatcher();
+    clearPageSubscriptions(); clearGlobalWatcher(); stopPosQrisWatcher();
     try {
       const { data: authData, error: authErr } = await sb.auth.getUser();
-      if (authErr || !authData?.user) {
-        state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth";
-        render(); return;
-      }
+      if (authErr || !authData?.user) { state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth"; render(); return; }
       const user = authData.user;
       const { data, error: mErr } = await sb
         .from("memberships")
@@ -693,14 +647,8 @@
       state.boot = state.activeId ? "ready" : "onboarding";
       document.title = activeMembership()?.tenant?.name ? `${activeMembership().tenant.name} — Carlo Commerce` : "Carlo Commerce";
       render();
-      if (state.boot === "ready") {
-        mountGlobalOrderWatcher();
-        mountRoute();
-      }
-    } catch (e) {
-      state.bootError = e.message || "Gagal memuat akun";
-      state.boot = "error"; render();
-    }
+      if (state.boot === "ready") { mountGlobalOrderWatcher(); mountRoute(); }
+    } catch (e) { state.bootError = e.message || "Gagal memuat akun"; state.boot = "error"; render(); }
   }
 
   function routeFromHash() {
@@ -720,7 +668,8 @@
   window.addEventListener("hashchange", handleRouteChange);
 
   function closeAllModals() {
-    state.pos.modal = null; state.ord.dialog = null; state.prod.form = null; state.prod.stockDialog = null; state.shop.modal = null;
+    stopPosQrisWatcher();
+    state.pos.modal = null; state.pos.qris = null; state.ord.dialog = null; state.prod.form = null; state.prod.stockDialog = null; state.shop.modal = null;
     document.getElementById("modal-root").innerHTML = "";
   }
 
@@ -750,8 +699,7 @@
     state.ov.today = (t.data || []).map(x => ({ ...x, total: Number(x.total) }));
     state.ov.recent = (r.data || []).map(x => ({ ...x, total: Number(x.total) }));
     state.ov.low = (l.data || []).map(x => ({ ...x, stock_qty: Number(x.stock_qty), low_stock_threshold: Number(x.low_stock_threshold) })).filter(x => x.stock_qty <= x.low_stock_threshold);
-    state.ov.pendingPay = p.count || 0;
-    state.ov.loading = false;
+    state.ov.pendingPay = p.count || 0; state.ov.loading = false;
     if (state.route === "overview") renderPage();
   }
 
@@ -804,14 +752,8 @@
                 </li>`).join("")}</ul>`}
           </section>
           <div class="space-y-4">
-            <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-              <h2 class="mb-3 font-bold">Kanal hari ini</h2>
-              ${bySource.length === 0 ? `<p class="text-sm text-slate-500">Belum ada pesanan hari ini.</p>` : `<ul class="space-y-2 text-sm">${bySource.map(([s, n]) => `<li><div class="flex justify-between"><span>${esc(SOURCE_LABEL[s] || s)}</span><span class="tabular-nums">${num(n)}</span></div><div class="mt-1 h-2 rounded bg-slate-800"><div class="h-2 rounded bg-cyan-400" style="width:${Math.round((n / valid.length) * 100)}%"></div></div></li>`).join("")}</ul>`}
-            </section>
-            <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-              <h2 class="mb-3 font-bold">Stok menipis</h2>
-              ${ov.low.length === 0 ? `<p class="text-sm text-slate-500">Tidak ada. Atur batas stok rendah di menu Produk.</p>` : `<ul class="space-y-2 text-sm">${ov.low.map(p => `<li class="flex justify-between"><span>${esc(p.name)}</span><span class="font-semibold text-rose-300 tabular-nums">${num(p.stock_qty)}</span></li>`).join("")}</ul>`}
-            </section>
+            <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4"><h2 class="mb-3 font-bold">Kanal hari ini</h2>${bySource.length === 0 ? `<p class="text-sm text-slate-500">Belum ada pesanan hari ini.</p>` : `<ul class="space-y-2 text-sm">${bySource.map(([s, n]) => `<li><div class="flex justify-between"><span>${esc(SOURCE_LABEL[s] || s)}</span><span class="tabular-nums">${num(n)}</span></div><div class="mt-1 h-2 rounded bg-slate-800"><div class="h-2 rounded bg-cyan-400" style="width:${Math.round((n / valid.length) * 100)}%"></div></div></li>`).join("")}</ul>`}</section>
+            <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4"><h2 class="mb-3 font-bold">Stok menipis</h2>${ov.low.length === 0 ? `<p class="text-sm text-slate-500">Tidak ada. Atur batas stok rendah di menu Produk.</p>` : `<ul class="space-y-2 text-sm">${ov.low.map(p => `<li class="flex justify-between"><span>${esc(p.name)}</span><span class="font-semibold text-rose-300 tabular-nums">${num(p.stock_qty)}</span></li>`).join("")}</ul>`}</section>
           </div>
         </div>`}`;
   }
@@ -829,8 +771,7 @@
     const err = p.error || c.error || m.error || s.error;
     if (err) state.pos.error = err.message;
     state.pos.products = (p.data || []).map(x => ({ ...x, price: Number(x.price), stock_qty: Number(x.stock_qty) }));
-    state.pos.categories = c.data || [];
-    state.pos.methods = m.data || [];
+    state.pos.categories = c.data || []; state.pos.methods = m.data || [];
     const sh = s.data ? { ...s.data, opening_cash: Number(s.data.opening_cash) } : null;
     state.pos.shift = sh;
     if (sh) {
@@ -976,9 +917,7 @@
     if (error) { state.kds.error = error.message; if (state.route === "kds") renderPage(); return; }
     state.kds.error = "";
     const all = data || [];
-    // Order berstatus "new" yang belum lunas & bukan tunai ditahan dulu di halaman Pesanan agar dapur tidak salah masak
-    const waitingPay = all.filter(o => o.status === "new" && !isOrderPaymentValidated(o));
-    state.kds.waitingPayCount = waitingPay.length;
+    state.kds.waitingPayCount = all.filter(o => o.status === "new" && !isOrderPaymentValidated(o)).length;
     state.kds.orders = all.filter(o => o.status !== "new" || isOrderPaymentValidated(o));
     state.kds.loaded = true;
     if (state.route === "kds") renderPage();
@@ -1017,8 +956,7 @@
   }
 
   function renderKdsHtml() {
-    const kds = state.kds;
-    const operate = can("owner", "admin", "cashier", "operator");
+    const kds = state.kds; const operate = can("owner", "admin", "cashier", "operator");
     const visible = kds.orders.filter(o => kds.filter === "all" || o.source === kds.filter);
     const now = Date.now();
     const FILTERS = [["all", "Semua"], ["pos", "Walk-in"], ["whatsapp", "WhatsApp"], ["online", "Katalog Web"], ["distributor", "Distributor"]];
@@ -1045,11 +983,7 @@
         </div>
       </div>
       ${errorHtml(kds.error, "kds-clear-err")}
-      ${kds.waitingPayCount > 0 ? `
-        <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-800/60 bg-amber-950/30 px-4 py-2.5 text-sm text-amber-200">
-          <span>⏳ <b>${kds.waitingPayCount} pesanan baru</b> masih menunggu pembayaran (ditahan di luar dapur agar tidak salah masak).</span>
-          <a href="#orders" class="font-semibold text-cyan-300 hover:underline">Lihat di Pesanan →</a>
-        </div>` : ""}
+      ${kds.waitingPayCount > 0 ? `<div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-800/60 bg-amber-950/30 px-4 py-2.5 text-sm text-amber-200"><span>⏳ <b>${kds.waitingPayCount} pesanan baru</b> masih menunggu pembayaran (ditahan di luar dapur agar tidak salah masak).</span><a href="#orders" class="font-semibold text-cyan-300 hover:underline">Lihat di Pesanan →</a></div>` : ""}
       <div class="grid gap-4 lg:grid-cols-3">
         ${COLUMNS.map(col => {
           const tickets = visible.filter(o => col.statuses.includes(o.status));
@@ -1061,9 +995,7 @@
             <div class="space-y-3">
               ${tickets.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">${kds.loaded ? "Tidak ada tiket" : "Memuat…"}</p>`
                 : tickets.map(o => {
-                    const a = ageOf(o.created_at, now);
-                    const late = o.status !== "ready" && a.minutes >= 15;
-                    const warn = o.status !== "ready" && a.minutes >= 8 && !late;
+                    const a = ageOf(o.created_at, now); const late = o.status !== "ready" && a.minutes >= 15; const warn = o.status !== "ready" && a.minutes >= 8 && !late;
                     const act = kdsActions(o); const busy = kds.pending === o.id;
                     return `<article class="rounded-2xl border bg-slate-900/80 p-4 ${late ? "border-rose-500/70" : warn ? "border-amber-500/50" : "border-slate-800"}">
                       <div class="flex items-start justify-between gap-3">
@@ -1265,7 +1197,7 @@
         ${admin ? `
           <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
             <div>
-              <h2 class="font-bold">Katalog Web Publik & Bot WhatsApp</h2>
+              <h2 class="font-bold">Katalog Web Publik, QRIS Kasir & Bot WhatsApp</h2>
               <p class="mt-1 text-xs text-slate-400">Bagikan link katalog ini ke pelanggan atau simpan ke <code class="text-cyan-300">WEB_CATALOG_URL</code> di GAS.</p>
               <div class="mt-2 flex flex-wrap items-center gap-2">
                 <code class="flex-1 truncate rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs text-emerald-300 select-all">${esc(catalogLink)}</code>
@@ -1282,7 +1214,7 @@
             </div>
             ${owner ? `
               <form data-form="set-api-url" class="border-t border-slate-800 pt-3">
-                <label class="text-xs font-semibold text-slate-300">URL Web App Google Apps Script (untuk checkout Katalog Web)</label>
+                <label class="text-xs font-semibold text-slate-300">URL Web App Google Apps Script (untuk QRIS Kasir & Katalog Web)</label>
                 <p class="mt-0.5 text-[11px] text-slate-400">Tempel URL <code class="text-slate-300">https://script.google.com/macros/s/.../exec</code> <b>tanpa</b> <code>?secret=...</code>.</p>
                 <div class="mt-2 flex flex-wrap gap-2">
                   <input name="api_url" type="url" value="${esc(m.tenant.public_order_api_url || "")}" placeholder="https://script.google.com/macros/s/.../exec" class="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs" />
@@ -1326,13 +1258,14 @@
   /* ───────────────────────── MODALS ───────────────────────── */
   function modalWrap(innerHtml) {
     return `<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">${innerHtml}</div>
+      <div class="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">${innerHtml}</div>
     </div>`;
   }
 
   function renderModal() {
     const root = document.getElementById("modal-root");
 
+    // 0. Public Shop modals
     if (state.boot === "shop" && state.shop.modal) {
       const sh = state.shop;
       if (sh.modal === "checkout") {
@@ -1358,6 +1291,7 @@
       if (sh.modal === "result" && sh.result) {
         const r = sh.result; const p = r.payment || {}; const st = sh.liveStatus;
         const paid = st?.payment_status === "paid" || r.payment_status === "paid";
+        const qrSvg = !paid && p.qr_string ? renderQrSvg(p.qr_string) : "";
         root.innerHTML = modalWrap(`
           <div class="text-center">
             <p class="text-3xl">${paid ? "🎉" : "✅"}</p>
@@ -1366,6 +1300,8 @@
             <p class="mt-2 text-2xl font-bold tabular-nums text-cyan-300">${esc(money(p.pay_total || r.total))}</p>
             ${st ? `<div class="mt-2 flex justify-center gap-2">${badgeHtml(STATUS_LABEL[st.status] || st.status, "cyan")}${badgeHtml(PAY_LABEL[st.payment_status] || st.payment_status, paid ? "emerald" : "amber")}</div>` : ""}
           </div>
+          ${!paid && p.ok === false ? `<div class="mt-3">${errorHtml(p.message || "Gagal membuat tagihan pembayaran")}</div>` : ""}
+          ${qrSvg ? `<div class="mt-4 flex flex-col items-center rounded-2xl bg-white p-4 text-slate-900"><p class="mb-2 text-xs font-bold tracking-wider text-slate-700">SCAN QRIS UNTUK MEMBAYAR</p><div class="qr-box w-56 max-w-full">${qrSvg}</div></div>` : ""}
           ${!paid && p.va_number ? `<div class="mt-4 rounded-xl bg-slate-950 p-3 text-center text-sm"><p class="text-xs text-slate-400">Virtual Account ${esc(p.va_bank || "")}</p><p class="mt-1 font-mono text-lg font-bold tracking-wider text-cyan-300 select-all">${esc(p.va_number)}</p><button data-action="shop-copy-va" data-val="${esc(p.va_number)}" class="mt-2 rounded-lg border border-slate-700 px-3 py-1 text-xs">Salin No. VA</button></div>` : ""}
           ${!paid && p.is_ovo ? `<p class="mt-3 rounded-xl bg-amber-950/40 p-3 text-xs text-amber-200">Cek notifikasi tagihan di aplikasi OVO Anda untuk menyelesaikan pembayaran.</p>` : ""}
           ${!paid && p.is_cash ? `<p class="mt-3 rounded-xl bg-slate-950 p-3 text-xs text-slate-300">Pembayaran tunai saat pesanan diambil/diantar. Ringkasan juga sudah dikirim ke WhatsApp Anda.</p>` : ""}
@@ -1378,6 +1314,7 @@
       }
     }
 
+    // 1. POS modals
     if (state.route === "pos" && state.pos.modal) {
       const pos = state.pos;
       if (pos.modal === "cart") { root.innerHTML = modalWrap(`<div class="mb-2 flex justify-end"><button data-action="close-modal" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800">✕</button></div>${renderCartPanelHtml()}`); return; }
@@ -1396,15 +1333,52 @@
         const method = availableMethods.find(m => m.code === pos.methodCode) || availableMethods[0] || null;
         if (method && pos.methodCode !== method.code) pos.methodCode = method.code;
         const isCash = method?.method_type === "cash";
+        const isQris = method?.method_type === "qris" || method?.code === "qris";
+        const hasGateway = !!activeMembership()?.tenant?.public_order_api_url;
         const received = Number(pos.tendered) || 0; const change = Math.max(0, received - total);
         root.innerHTML = modalWrap(`
           <h2 class="text-xl font-bold">Pembayaran</h2><p class="mt-1 text-sm text-slate-400">Total yang harus dibayar</p>
           <p class="my-2 text-3xl font-bold tabular-nums text-cyan-300">${esc(money(total))}</p>
           <div class="grid grid-cols-3 gap-2">${availableMethods.map(m => `<button data-action="pos-method" data-code="${esc(m.code)}" class="min-h-12 rounded-xl border px-2 text-sm ${pos.methodCode === m.code ? "border-cyan-400 bg-cyan-950 font-semibold text-cyan-200" : "border-slate-700"}">${esc(m.display_name)}</button>`).join("")}</div>
           ${isCash ? `<label class="mt-4 block text-xs text-slate-400">Uang diterima (Rp)</label><input data-pos-input="tendered" inputmode="numeric" value="${esc(pos.tendered)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-lg" /><div class="mt-2 flex flex-wrap gap-2"><button data-action="pos-quick-cash" data-val="${total}" class="min-h-10 rounded-lg border border-slate-700 px-3 text-sm">Uang pas</button>${QUICK_CASH.filter(q => q >= total).map(q => `<button data-action="pos-quick-cash" data-val="${q}" class="min-h-10 rounded-lg border border-slate-700 px-3 text-sm">${num(q)}</button>`).join("")}</div><p class="mt-3 flex justify-between text-sm"><span class="text-slate-400">Kembalian</span><b class="tabular-nums">${esc(money(change))}</b></p>`
+          : isQris && hasGateway ? `<p class="mt-4 rounded-lg border border-cyan-800/60 bg-cyan-950/40 p-3 text-xs text-cyan-200">Kode <b>QRIS BorderPay</b> akan langsung tampil di layar untuk di-scan pelanggan. Status otomatis berubah jadi <b>Lunas</b> begitu pembayaran diterima.</p>`
           : `<p class="mt-4 rounded-lg bg-amber-950/40 p-3 text-xs text-amber-200">Pesanan akan dibuat dengan status <b>belum bayar</b>. Konfirmasi dilakukan di menu Pesanan setelah bukti diterima.</p>`}
           <div class="mt-3">${errorHtml(pos.modalError)}</div>
-          <div class="mt-5 flex gap-2"><button data-action="close-modal" ${pos.busy ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Kembali</button><button data-action="pos-submit-order" ${pos.busy || !method || (isCash && received < total) ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-40">${pos.busy ? "Memproses…" : isCash ? "Selesaikan" : "Buat pesanan"}</button></div>`);
+          <div class="mt-5 flex gap-2"><button data-action="close-modal" ${pos.busy ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Kembali</button><button data-action="pos-submit-order" ${pos.busy || !method || (isCash && received < total) ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-40">${pos.busy ? "Memproses…" : isCash ? "Selesaikan" : isQris && hasGateway ? "Tampilkan QRIS" : "Buat pesanan"}</button></div>`);
+        return;
+      }
+      if (pos.modal === "qris" && pos.qris) {
+        const q = pos.qris;
+        const qrSvg = q.qrString ? renderQrSvg(q.qrString) : "";
+        root.innerHTML = modalWrap(`
+          <div class="text-center">
+            <p class="text-xs font-bold tracking-[.2em] text-cyan-400">PEMBAYARAN QRIS</p>
+            <h2 class="mt-1 text-lg font-bold">${esc(shortNo(q.orderNumber))}</h2>
+            <p class="mt-1 text-3xl font-black tabular-nums text-cyan-300">${esc(money(q.payTotal || q.total))}</p>
+            ${q.referenceId ? `<p class="mt-0.5 text-[11px] text-slate-400">Ref: ${esc(q.referenceId)}</p>` : ""}
+          </div>
+          ${q.loading ? `<div class="my-6 rounded-2xl border border-slate-800 bg-slate-950 p-8 text-center text-sm text-slate-300">Membuat kode QRIS BorderPay…</div>`
+          : qrSvg ? `
+            <div class="mt-4 flex flex-col items-center rounded-2xl bg-white p-4 text-slate-900">
+              <p class="mb-2 text-xs font-bold tracking-wider text-slate-700">SCAN QRIS DENGAN E-WALLET / M-BANKING</p>
+              <div class="qr-box w-64 max-w-full">${qrSvg}</div>
+              <p class="mt-2 text-[11px] font-semibold text-slate-500">Menunggu pembayaran otomatis…</p>
+            </div>`
+          : q.payUrl ? `
+            <div class="mt-4 rounded-2xl border border-slate-800 bg-slate-950 p-4 text-center">
+              <p class="text-xs text-slate-300">Buka halaman pembayaran QRIS BorderPay:</p>
+              <a href="${esc(q.payUrl)}" target="_blank" rel="noopener" class="mt-3 flex min-h-11 w-full items-center justify-center rounded-xl bg-cyan-400 text-sm font-bold text-slate-950">Buka QRIS BorderPay ↗</a>
+            </div>` : ""}
+          <div class="mt-3">${errorHtml(q.error)}</div>
+          <div class="mt-4 space-y-2">
+            ${q.error && !q.qrString && !q.payUrl ? `<button data-action="pos-qris-retry" ${q.loading ? "disabled" : ""} class="min-h-11 w-full rounded-xl bg-cyan-400 text-sm font-bold text-slate-950 disabled:opacity-40">Coba Buat QRIS Lagi</button>` : `
+              <button data-action="pos-qris-check" ${q.checking ? "disabled" : ""} class="min-h-11 w-full rounded-xl bg-emerald-400 text-sm font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40">${q.checking ? "Mengecek status…" : "Cek Status Pembayaran"}</button>`}
+            ${q.payUrl && qrSvg ? `<a href="${esc(q.payUrl)}" target="_blank" rel="noopener" class="flex min-h-10 w-full items-center justify-center rounded-xl border border-slate-700 text-xs text-slate-300 hover:bg-slate-800">Buka Halaman BorderPay ↗</a>` : ""}
+            <div class="grid grid-cols-2 gap-2">
+              <button data-action="pos-qris-receipt" class="min-h-10 rounded-xl border border-slate-700 text-xs text-slate-300 hover:bg-slate-800">Struk Sementara</button>
+              <button data-action="close-modal" class="min-h-10 rounded-xl border border-slate-700 text-xs text-slate-300 hover:bg-slate-800">Tutup</button>
+            </div>
+          </div>`);
         return;
       }
       if (pos.modal === "receipt" && pos.receipt) {
@@ -1415,6 +1389,7 @@
       }
     }
 
+    // 2. Orders modals
     if (state.route === "orders" && state.ord.dialog) {
       const d = state.ord.dialog; const ord = state.ord;
       if (d.kind === "receipt" && d.receipt) {
@@ -1451,6 +1426,7 @@
       return;
     }
 
+    // 3. Products modals
     if (state.route === "products" && state.prod.form) {
       const f = state.prod.form; const pr = state.prod; const isEdit = !!f.id;
       const valid = f.name.trim().length > 0 && f.price !== "" && Number(f.price) >= 0;
@@ -1575,80 +1551,56 @@
     const act = btn.getAttribute("data-action");
 
     // Global Alarm Controls
-    if (act === "alarm-arm") {
-      await AlarmEngine.unlock();
-      AlarmEngine.playOnce();
-      updateHeaderAlarmUi(); return;
-    }
+    if (act === "alarm-arm") { await AlarmEngine.unlock(); AlarmEngine.playOnce(); updateHeaderAlarmUi(); return; }
     if (act === "alarm-toggle") {
-      await AlarmEngine.unlock();
-      state.alarm.enabled = !state.alarm.enabled;
+      await AlarmEngine.unlock(); state.alarm.enabled = !state.alarm.enabled;
       try { localStorage.setItem(ALARM_ENABLED_KEY, state.alarm.enabled ? "1" : "0"); } catch (_) {}
       if (!state.alarm.enabled) AlarmEngine.stop();
       else if (state.alarm.queue.length > 0 && !state.alarm.silenced) AlarmEngine.start();
       updateHeaderAlarmUi(); return;
     }
     if (act === "alarm-test") {
-      await AlarmEngine.unlock();
-      state.alarm.silenced = false;
-      state.alarm.error = "";
+      await AlarmEngine.unlock(); state.alarm.silenced = false; state.alarm.error = "";
       if (!state.alarm.queue.some(q => q.isTest)) {
         state.alarm.queue.unshift({
           id: "test-alarm", isTest: true, order_number: "ORD-TEST-999",
           customer_name: "Uji Coba Alarm Darurat", customer_phone: "081234567890",
           source: "whatsapp", order_type: "delivery", delivery_address: "Jl. Contoh No. 123, Cileungsi",
-          payment_status: "paid", payment_method: "qris", total: 35000, notes: "Contoh pesanan yang sudah lunas via BorderPay",
+          payment_status: "paid", payment_method: "qris", total: 35000, notes: "Contoh pesanan lunas via BorderPay",
           created_at: new Date().toISOString(),
           order_items: [{ product_name: "Menu Contoh", quantity: 2, note: "Pedas sedang" }]
         });
       }
-      renderIncomingOverlay();
-      AlarmEngine.start();
-      updateHeaderAlarmUi(); return;
+      renderIncomingOverlay(); AlarmEngine.start(); updateHeaderAlarmUi(); return;
     }
-    if (act === "alarm-silence") {
-      state.alarm.silenced = true;
-      AlarmEngine.stop();
-      renderIncomingOverlay(); return;
-    }
+    if (act === "alarm-silence") { state.alarm.silenced = true; AlarmEngine.stop(); renderIncomingOverlay(); return; }
     if (act === "alarm-open-orders") {
-      state.alarm.queue.shift();
-      state.alarm.error = "";
+      state.alarm.queue.shift(); state.alarm.error = "";
       if (state.alarm.queue.length === 0) AlarmEngine.stop();
-      renderIncomingOverlay();
-      location.hash = "#orders"; return;
+      renderIncomingOverlay(); location.hash = "#orders"; return;
     }
     if (act === "alarm-accept" || act === "alarm-reject") {
       const o = state.alarm.queue[0]; if (!o) return;
-      if (o.isTest) {
-        state.alarm.queue.shift(); state.alarm.error = "";
-        if (state.alarm.queue.length === 0) AlarmEngine.stop();
-        renderIncomingOverlay(); return;
-      }
+      if (o.isTest) { state.alarm.queue.shift(); state.alarm.error = ""; if (state.alarm.queue.length === 0) AlarmEngine.stop(); renderIncomingOverlay(); return; }
       if (act === "alarm-accept" && o.payment_status !== "paid" && o.payment_method !== "cash") {
         state.alarm.error = "Pembayaran belum diterima. Tunggu sampai lunas sebelum memproses.";
         renderIncomingOverlay(); return;
       }
       const nextStatus = act === "alarm-accept" ? "preparing" : "cancelled";
       if (act === "alarm-reject" && !confirm(`Tolak & batalkan pesanan ${shortNo(o.order_number)}? Stok akan dikembalikan.`)) return;
-
       state.alarm.busy = true; state.alarm.error = ""; renderIncomingOverlay();
       try {
         await rpc("update_order_status", { p_order: o.id, p_status: nextStatus });
-        state.alarm.queue.shift();
-        state.alarm.error = "";
+        state.alarm.queue.shift(); state.alarm.error = "";
         if (state.alarm.queue.length === 0) AlarmEngine.stop();
         refreshCurrentRouteData();
-      } catch (err) {
-        state.alarm.error = err.message || "Gagal memperbarui status pesanan";
-      }
-      state.alarm.busy = false;
-      renderIncomingOverlay(); return;
+      } catch (err) { state.alarm.error = err.message || "Gagal memperbarui status pesanan"; }
+      state.alarm.busy = false; renderIncomingOverlay(); return;
     }
 
     if (act === "retry-boot") { state.boot = "loading"; render(); loadAccount(); return; }
     if (act === "toggle-auth-mode") { state.authMode = state.authMode === "login" ? "signup" : "login"; state.authError = ""; state.authMsg = ""; render(); return; }
-    if (act === "signout") { clearPageSubscriptions(); clearGlobalWatcher(); await sb.auth.signOut(); state.boot = "auth"; state.user = null; render(); return; }
+    if (act === "signout") { clearPageSubscriptions(); clearGlobalWatcher(); stopPosQrisWatcher(); await sb.auth.signOut(); state.boot = "auth"; state.user = null; render(); return; }
     if (act === "close-modal") { closeAllModals(); return; }
 
     // Public Shop actions
@@ -1736,8 +1688,12 @@
     if (act === "pos-submit-order") {
       const pos = state.pos; const method = pos.methods.find(m => m.code === pos.methodCode);
       if (!method) { pos.modalError = "Pilih metode pembayaran"; renderModal(); return; }
-      const isCash = method.method_type === "cash"; const { discount } = posTotals();
+      const isCash = method.method_type === "cash";
+      const isQris = method.method_type === "qris" || method.code === "qris";
+      const hasGateway = !!activeMembership()?.tenant?.public_order_api_url;
+      const { discount } = posTotals();
       const lines = pos.cart.map(l => ({ name: l.product.name, qty: l.qty, price: l.product.price, note: l.note }));
+      const phoneSnap = pos.phone;
       pos.busy = true; pos.modalError = ""; renderModal();
       try {
         const r = await rpc("checkout_order", {
@@ -1754,10 +1710,56 @@
           paid: isCash ? Number(r.amount_tendered ?? pos.tendered) : 0, change: Number(r.change ?? 0), pending: r.payment_status !== "paid"
         };
         pos.cart = []; pos.discVal = ""; pos.customer = ""; pos.phone = ""; pos.address = ""; pos.clientRef = uuid();
-        pos.modal = "receipt"; loadPos();
+        pos.busy = false;
+        loadPos();
+
+        if (isQris && hasGateway && r.payment_status !== "paid") {
+          pos.qris = {
+            orderId: r.order_id, orderNumber: r.order_number, total: Number(r.total), payTotal: Number(r.total),
+            phone: phoneSnap, loading: true, checking: false, error: "", qrString: null, payUrl: null, referenceId: null
+          };
+          pos.modal = "qris";
+          renderPage(); renderModal();
+          const gw = await requestPosGatewayQris(r.order_id, r.order_number, phoneSnap);
+          if (state.pos.qris && state.pos.qris.orderId === r.order_id) {
+            state.pos.qris.loading = false;
+            if (gw.ok) {
+              state.pos.qris.qrString = gw.payment.qr_string || null;
+              state.pos.qris.payUrl = gw.payment.pay_url || null;
+              state.pos.qris.payTotal = Number(gw.payment.pay_total || r.total);
+              state.pos.qris.referenceId = gw.payment.reference_id || null;
+              startPosQrisWatcher();
+            } else {
+              state.pos.qris.error = gw.error;
+            }
+            renderModal();
+          }
+          return;
+        }
+
+        pos.modal = "receipt";
       } catch (err) { pos.modalError = err.message; }
       pos.busy = false; renderPage(); renderModal(); return;
     }
+    if (act === "pos-qris-check") { await checkPosQrisPaid(true); return; }
+    if (act === "pos-qris-retry") {
+      const q = state.pos.qris; if (!q) return;
+      q.loading = true; q.error = ""; renderModal();
+      const gw = await requestPosGatewayQris(q.orderId, q.orderNumber, q.phone);
+      if (state.pos.qris && state.pos.qris.orderId === q.orderId) {
+        q.loading = false;
+        if (gw.ok) {
+          q.qrString = gw.payment.qr_string || null;
+          q.payUrl = gw.payment.pay_url || null;
+          q.payTotal = Number(gw.payment.pay_total || q.total);
+          q.referenceId = gw.payment.reference_id || null;
+          startPosQrisWatcher();
+        } else { q.error = gw.error; }
+        renderModal();
+      }
+      return;
+    }
+    if (act === "pos-qris-receipt") { stopPosQrisWatcher(); state.pos.qris = null; state.pos.modal = "receipt"; renderModal(); return; }
     if (act === "pos-print") {
       if (state.pos.receipt?.receiptId) rpc("mark_receipt_printed", { p_receipt: state.pos.receipt.receiptId }).catch(() => {});
       window.print(); return;
@@ -1938,9 +1940,7 @@
     if (el.dataset.action === "set-toggle-paid-only") {
       state.alarm.paidOnly = el.checked;
       try { localStorage.setItem(ALARM_PAID_ONLY_KEY, el.checked ? "1" : "0"); } catch (_) {}
-      state.set.ok = el.checked
-        ? "Alarm & Dapur diatur: hanya pesanan LUNAS."
-        : "Alarm & Dapur diatur: pesanan LUNAS dan TUNAI terkonfirmasi.";
+      state.set.ok = el.checked ? "Alarm & Dapur diatur: hanya pesanan LUNAS." : "Alarm & Dapur diatur: pesanan LUNAS dan TUNAI terkonfirmasi.";
       renderPage(); return;
     }
     if (el.dataset.action === "set-toggle-neg") {
@@ -2102,7 +2102,7 @@
       state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
       const { error } = await sb.from("tenants").update({ public_order_api_url: apiUrl || null }).eq("id", tenantId());
       if (error) state.set.error = error.message;
-      else { activeMembership().tenant.public_order_api_url = apiUrl || null; state.set.ok = "URL Katalog Web disimpan"; }
+      else { activeMembership().tenant.public_order_api_url = apiUrl || null; state.set.ok = "URL Katalog Web & QRIS Kasir disimpan"; }
       state.set.busy = false; renderPage(); return;
     }
 
@@ -2132,7 +2132,7 @@
     sb.auth.onAuthStateChange((event) => {
       if (state.boot === "shop") return;
       if (event === "SIGNED_OUT") {
-        clearPageSubscriptions(); clearGlobalWatcher();
+        clearPageSubscriptions(); clearGlobalWatcher(); stopPosQrisWatcher();
         state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth";
         closeAllModals(); render();
       }
