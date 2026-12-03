@@ -10,7 +10,6 @@
   <style>
     body { background: #020617; color: #f1f5f9; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
-    /* Struk 80mm bersih di mobile & desktop */
     #receipt-print-root { display: none; }
     @media print {
       body > *:not(#receipt-print-root) { display: none !important; }
@@ -111,9 +110,9 @@
 
   /* ───────────────────────── GLOBAL STATE ───────────────────────── */
   const state = {
-    boot: "loading", // loading | auth | onboarding | ready | error
+    boot: "loading",
     bootError: "",
-    authMode: "login", // login | signup
+    authMode: "login",
     authMsg: "",
     authError: "",
     authBusy: false,
@@ -123,10 +122,8 @@
     route: "overview",
     cleanup: null,
 
-    // Overview
     ov: { loading: true, error: "", today: [], recent: [], low: [], pendingPay: 0 },
 
-    // POS
     pos: {
       loading: true, error: "", products: [], categories: [], methods: [], shift: null, shiftCash: 0,
       cat: "all", search: "", cart: [], channel: "walk_in", orderType: "takeaway",
@@ -135,29 +132,25 @@
       methodCode: "cash", tendered: "", openingCash: "200000", countedCash: "", moveAmount: "", moveNote: ""
     },
 
-    // KDS
     kds: {
       loaded: false, error: "", orders: [], filter: "all", sound: false, live: false, pending: null,
       initialized: false, seen: new Set(), audioCtx: null
     },
 
-    // Orders
     ord: {
-      loading: true, error: "", tab: "active", orders: [], items: [], pays: [], refunds: [], busy: null,
-      dialog: null, dialogBusy: false, dialogError: "", ref: "", amount: "", reason: ""
+      loading: true, error: "", tab: "active", orders: [], items: [], pays: [], refunds: [], methods: [], openShiftId: null, busy: null,
+      dialog: null, dialogBusy: false, dialogError: "", ref: "", amount: "", reason: "", settleCode: "cash", settleTendered: ""
     },
 
-    // Products
     prod: {
       loading: true, error: "", rows: [], cats: [], q: "", showInactive: false,
       form: null, newCat: "", modalError: "", busy: false,
       stockDialog: null, stockVal: "", stockNote: ""
     },
 
-    // Settings
     set: {
       loading: true, error: "", ok: "", busy: false, members: [], senders: [], methods: [],
-      email: "", role: "cashier", phone: "", label: "", showNewBiz: false, bizName: "", bizType: "cloud_kitchen"
+      email: "", role: "cashier", phone: "", label: "", showNewBiz: false
     }
   };
 
@@ -176,12 +169,8 @@
     try {
       const { data: authData, error: authErr } = await sb.auth.getUser();
       if (authErr || !authData?.user) {
-        state.user = null;
-        state.memberships = [];
-        state.activeId = null;
-        state.boot = "auth";
-        render();
-        return;
+        state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth";
+        render(); return;
       }
       const user = authData.user;
       const { data, error: mErr } = await sb
@@ -219,25 +208,13 @@
     return ["overview", "pos", "kds", "orders", "products", "settings"].includes(h) ? h : "overview";
   }
 
-  function navigate(route) {
-    if (state.route === route && location.hash === "#" + route) return;
-    location.hash = "#" + route;
-  }
-
   window.addEventListener("hashchange", () => {
     state.route = routeFromHash();
-    if (state.boot === "ready") {
-      closeAllModals();
-      render();
-      mountRoute();
-    }
+    if (state.boot === "ready") { closeAllModals(); render(); mountRoute(); }
   });
 
   function closeAllModals() {
-    state.pos.modal = null;
-    state.ord.dialog = null;
-    state.prod.form = null;
-    state.prod.stockDialog = null;
+    state.pos.modal = null; state.ord.dialog = null; state.prod.form = null; state.prod.stockDialog = null;
     document.getElementById("modal-root").innerHTML = "";
   }
 
@@ -275,9 +252,7 @@
   }
 
   function mountOverview() {
-    state.ov.loading = true;
-    renderPage();
-    loadOverview();
+    state.ov.loading = true; renderPage(); loadOverview();
     const tid = tenantId();
     const debounced = debounce(loadOverview, 400);
     const ch = sb.channel(`overview-${tid}`)
@@ -289,8 +264,7 @@
   }
 
   function renderOverviewHtml() {
-    const ov = state.ov;
-    const m = activeMembership();
+    const ov = state.ov; const m = activeMembership();
     const dateStr = new Date().toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     const valid = ov.today.filter(o => o.status !== "cancelled");
     const revenue = valid.filter(o => o.payment_status === "paid").reduce((s, o) => s + o.total, 0);
@@ -310,10 +284,7 @@
 
     return `
       <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-bold">Overview</h1>
-          <p class="text-xs text-slate-400">${esc(dateStr)} · ${esc(m.tenant.name)}</p>
-        </div>
+        <div><h1 class="text-2xl font-bold">Overview</h1><p class="text-xs text-slate-400">${esc(dateStr)} · ${esc(m.tenant.name)}</p></div>
         ${can("owner", "admin", "cashier", "operator") ? `
           <div class="flex gap-2">
             <a href="#pos" class="min-h-11 inline-flex items-center rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 hover:bg-cyan-300">Buka Kasir</a>
@@ -323,21 +294,12 @@
       ${errorHtml(ov.error, "ov-clear-err")}
       ${ov.loading ? `<p class="p-8 text-center text-sm text-slate-400">Memuat…</p>` : `
         <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          ${tiles.map(t => `
-            <div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-              <p class="text-xs text-slate-400">${esc(t.l)}</p>
-              <p class="mt-2 text-xl font-bold tabular-nums text-cyan-300 sm:text-2xl">${esc(t.v)}</p>
-              <p class="mt-1 text-xs text-slate-500">${esc(t.s)}</p>
-            </div>`).join("")}
+          ${tiles.map(t => `<div class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4"><p class="text-xs text-slate-400">${esc(t.l)}</p><p class="mt-2 text-xl font-bold tabular-nums text-cyan-300 sm:text-2xl">${esc(t.v)}</p><p class="mt-1 text-xs text-slate-500">${esc(t.s)}</p></div>`).join("")}
         </div>
         <div class="mt-4 grid gap-4 lg:grid-cols-[2fr_1fr]">
           <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-            <div class="mb-3 flex items-center justify-between">
-              <h2 class="font-bold">Pesanan terbaru</h2>
-              <a href="#orders" class="text-xs text-cyan-400 hover:underline">Lihat semua →</a>
-            </div>
-            ${ov.recent.length === 0
-              ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">Belum ada pesanan.</p>`
+            <div class="mb-3 flex items-center justify-between"><h2 class="font-bold">Pesanan terbaru</h2><a href="#orders" class="text-xs text-cyan-400 hover:underline">Lihat semua →</a></div>
+            ${ov.recent.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">Belum ada pesanan.</p>`
               : `<ul class="divide-y divide-slate-800">${ov.recent.map(o => `
                   <li class="flex items-center justify-between gap-3 py-3 text-sm">
                     <div class="min-w-0">
@@ -354,17 +316,12 @@
             <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
               <h2 class="mb-3 font-bold">Kanal hari ini</h2>
               ${bySource.length === 0 ? `<p class="text-sm text-slate-500">Belum ada pesanan hari ini.</p>` : `
-                <ul class="space-y-2 text-sm">${bySource.map(([s, n]) => `
-                  <li>
-                    <div class="flex justify-between"><span>${esc(SOURCE_LABEL[s] || s)}</span><span class="tabular-nums">${num(n)}</span></div>
-                    <div class="mt-1 h-2 rounded bg-slate-800"><div class="h-2 rounded bg-cyan-400" style="width:${Math.round((n / valid.length) * 100)}%"></div></div>
-                  </li>`).join("")}</ul>`}
+                <ul class="space-y-2 text-sm">${bySource.map(([s, n]) => `<li><div class="flex justify-between"><span>${esc(SOURCE_LABEL[s] || s)}</span><span class="tabular-nums">${num(n)}</span></div><div class="mt-1 h-2 rounded bg-slate-800"><div class="h-2 rounded bg-cyan-400" style="width:${Math.round((n / valid.length) * 100)}%"></div></div></li>`).join("")}</ul>`}
             </section>
             <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
               <h2 class="mb-3 font-bold">Stok menipis</h2>
               ${ov.low.length === 0 ? `<p class="text-sm text-slate-500">Tidak ada. Atur batas stok rendah di menu Produk.</p>` : `
-                <ul class="space-y-2 text-sm">${ov.low.map(p => `
-                  <li class="flex justify-between"><span>${esc(p.name)}</span><span class="font-semibold text-rose-300 tabular-nums">${num(p.stock_qty)}</span></li>`).join("")}</ul>`}
+                <ul class="space-y-2 text-sm">${ov.low.map(p => `<li class="flex justify-between"><span>${esc(p.name)}</span><span class="font-semibold text-rose-300 tabular-nums">${num(p.stock_qty)}</span></li>`).join("")}</ul>`}
             </section>
           </div>
         </div>`}`;
@@ -389,46 +346,27 @@
     state.pos.shift = sh;
     if (sh) {
       const mv = await sb.from("cash_movements").select("movement_type,amount").eq("tenant_id", tid).eq("shift_id", sh.id);
-      if (mv.error) {
-        state.pos.error = "Gagal memuat mutasi kas shift: " + mv.error.message;
-        state.pos.shiftCash = sh.opening_cash;
-      } else {
+      if (mv.error) { state.pos.error = "Gagal memuat mutasi kas shift: " + mv.error.message; state.pos.shiftCash = sh.opening_cash; }
+      else {
         const sum = (mv.data || []).reduce((a, r) => a + (["sale_cash", "cash_in"].includes(r.movement_type) ? Number(r.amount) : ["cash_out", "refund_cash"].includes(r.movement_type) ? -Number(r.amount) : 0), 0);
         state.pos.shiftCash = sh.opening_cash + sum;
       }
-    } else {
-      state.pos.shiftCash = 0;
-    }
+    } else state.pos.shiftCash = 0;
     state.pos.loading = false;
     if (state.route === "pos") { renderPage(); renderModal(); }
   }
 
-  function mountPos() {
-    state.pos.loading = true;
-    renderPage();
-    loadPos();
-  }
-
-  function posStockLeft(p, inCart) {
-    const allowNeg = !!activeMembership()?.tenant?.allow_negative_stock;
-    return p.track_stock && !allowNeg ? p.stock_qty - inCart : Infinity;
-  }
-
+  function mountPos() { state.pos.loading = true; renderPage(); loadPos(); }
+  function posStockLeft(p, inCart) { return p.track_stock && !activeMembership()?.tenant?.allow_negative_stock ? p.stock_qty - inCart : Infinity; }
   function posTotals() {
     const subtotal = state.pos.cart.reduce((s, l) => s + l.product.price * l.qty, 0);
     const v = Math.max(0, Number(state.pos.discVal) || 0);
     const d = state.pos.discMode === "pct" ? Math.round((subtotal * Math.min(v, 100)) / 100) : v;
     const discount = Math.min(d, subtotal);
-    const total = subtotal - discount;
-    const itemCount = state.pos.cart.reduce((s, l) => s + l.qty, 0);
-    return { subtotal, discount, total, itemCount };
+    return { subtotal, discount, total: subtotal - discount, itemCount: state.pos.cart.reduce((s, l) => s + l.qty, 0) };
   }
-
   function posCanOpenShift() { return can("owner", "admin", "cashier"); }
-  function posCanSell() {
-    if (posCanOpenShift()) return !!state.pos.shift;
-    return can("operator"); // operator dapat membuat pesanan non-tunai tanpa shift
-  }
+  function posCanSell() { return posCanOpenShift() ? !!state.pos.shift : can("operator"); }
 
   function renderCartPanelHtml() {
     const pos = state.pos;
@@ -446,15 +384,11 @@
         </div>
         ${pos.orderType === "delivery" ? `<textarea data-pos-input="address" placeholder="Alamat pengantaran" rows="2" class="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm">${esc(pos.address)}</textarea>` : ""}
         <div class="mt-3 min-h-[120px] flex-1 space-y-3 overflow-auto lg:max-h-[38vh]">
-          ${pos.cart.length === 0
-            ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">Pilih produk untuk memulai transaksi.</p>`
+          ${pos.cart.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">Pilih produk untuk memulai transaksi.</p>`
             : pos.cart.map(l => `
                 <div class="border-b border-slate-800 pb-3">
                   <div class="flex items-center gap-2">
-                    <div class="min-w-0 flex-1">
-                      <p class="truncate text-sm font-medium">${esc(l.product.name)}</p>
-                      <p class="text-xs text-slate-500">${esc(money(l.product.price))}</p>
-                    </div>
+                    <div class="min-w-0 flex-1"><p class="truncate text-sm font-medium">${esc(l.product.name)}</p><p class="text-xs text-slate-500">${esc(money(l.product.price))}</p></div>
                     <div class="flex items-center gap-1">
                       <button data-action="pos-qty" data-id="${esc(l.product.id)}" data-delta="-1" class="h-9 w-9 rounded-lg bg-slate-800 text-lg hover:bg-slate-700">−</button>
                       <span class="w-7 text-center text-sm tabular-nums">${num(l.qty)}</span>
@@ -486,24 +420,16 @@
     if (pos.loading) return `<p class="p-8 text-center text-sm text-slate-400">Memuat kasir…</p>`;
     const canSell = posCanSell();
     const { total, itemCount } = posTotals();
-    const visible = pos.products.filter(p =>
-      (pos.cat === "all" || p.category_id === pos.cat) &&
-      `${p.name} ${p.sku || ""}`.toLowerCase().includes(pos.search.toLowerCase())
-    );
+    const visible = pos.products.filter(p => (pos.cat === "all" || p.category_id === pos.cat) && `${p.name} ${p.sku || ""}`.toLowerCase().includes(pos.search.toLowerCase()));
     const isOperatorOnly = can("operator") && !posCanOpenShift();
 
     return `
       <div class="pb-24 xl:pb-0">
         <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 class="text-2xl font-bold">Kasir (POS)</h1>
-            <p class="text-xs text-slate-400">Harga dan stok dihitung server saat checkout</p>
-          </div>
+          <div><h1 class="text-2xl font-bold">Kasir (POS)</h1><p class="text-xs text-slate-400">Harga dan stok dihitung server saat checkout</p></div>
           <div class="flex items-center gap-2">
             ${posCanOpenShift() ? `
-              <span class="rounded-full px-3 py-2 text-xs ${pos.shift ? "bg-emerald-950 text-emerald-300" : "bg-amber-950 text-amber-300"}">
-                ● ${pos.shift ? `Shift terbuka · kas ${esc(money(pos.shiftCash))}` : "Shift belum dibuka"}
-              </span>
+              <span class="rounded-full px-3 py-2 text-xs ${pos.shift ? "bg-emerald-950 text-emerald-300" : "bg-amber-950 text-amber-300"}">● ${pos.shift ? `Shift terbuka · kas ${esc(money(pos.shiftCash))}` : "Shift belum dibuka"}</span>
               <button data-action="pos-open-shift" class="min-h-10 rounded-xl border border-slate-700 px-3 text-sm hover:bg-slate-800">${pos.shift ? "Kelola Shift" : "Buka Shift"}</button>
             ` : isOperatorOnly ? `<span class="rounded-full bg-cyan-950 px-3 py-2 text-xs text-cyan-300">Mode Operator (Non-tunai)</span>` : ""}
           </div>
@@ -522,27 +448,21 @@
                 ${ORDER_TYPES.map(([k, l]) => `<button data-action="pos-type" data-val="${k}" class="min-h-9 whitespace-nowrap rounded-lg px-2.5 text-xs ${pos.orderType === k ? "bg-cyan-500 font-semibold text-slate-950" : "text-slate-300 hover:bg-slate-800"}">${l}</button>`).join("")}
               </div>
             </div>
-
             <div class="mb-3 flex gap-2 overflow-x-auto pb-1">
-              ${[{ id: "all", name: "Semua" }, ...pos.categories].map(c => `
-                <button data-action="pos-cat" data-val="${esc(c.id)}" class="min-h-10 whitespace-nowrap rounded-full px-4 text-sm ${pos.cat === c.id ? "bg-cyan-500 font-semibold text-slate-950" : "border border-slate-700 bg-slate-900 text-slate-300"}">${esc(c.name)}</button>`).join("")}
+              ${[{ id: "all", name: "Semua" }, ...pos.categories].map(c => `<button data-action="pos-cat" data-val="${esc(c.id)}" class="min-h-10 whitespace-nowrap rounded-full px-4 text-sm ${pos.cat === c.id ? "bg-cyan-500 font-semibold text-slate-950" : "border border-slate-700 bg-slate-900 text-slate-300"}">${esc(c.name)}</button>`).join("")}
             </div>
-
-            ${visible.length === 0
-              ? `<p class="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-500">${pos.products.length === 0 ? "Belum ada produk aktif. Tambahkan di menu Produk." : "Produk tidak ditemukan."}</p>`
+            ${visible.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-500">${pos.products.length === 0 ? "Belum ada produk aktif. Tambahkan di menu Produk." : "Produk tidak ditemukan."}</p>`
               : `<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                   ${visible.map(p => {
                     const inCart = pos.cart.find(l => l.product.id === p.id)?.qty || 0;
                     const out = posStockLeft(p, inCart) < 1;
-                    return `
-                      <button data-action="pos-add" data-id="${esc(p.id)}" ${(!canSell || out) ? "disabled" : ""}
-                        class="relative flex flex-col rounded-2xl border border-slate-800 bg-slate-900/80 p-3 text-left transition hover:border-cyan-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40">
-                        ${inCart > 0 ? `<span class="absolute right-2 top-2 grid h-6 min-w-6 place-items-center rounded-full bg-cyan-400 px-1 text-xs font-bold text-slate-950">${num(inCart)}</span>` : ""}
-                        <div class="mb-3 grid h-12 place-items-center rounded-xl bg-slate-800 text-xl font-bold text-slate-500">${esc(p.name.slice(0, 1).toUpperCase())}</div>
-                        <p class="line-clamp-2 flex-1 text-sm font-semibold">${esc(p.name)}</p>
-                        <p class="mt-2 text-sm font-bold tabular-nums text-cyan-300">${esc(money(p.price))}</p>
-                        <p class="mt-1 text-xs ${out ? "text-rose-300" : "text-slate-500"}">${p.track_stock ? (out ? "Habis" : `Stok ${num(p.stock_qty)}`) : "Tanpa stok"}</p>
-                      </button>`;
+                    return `<button data-action="pos-add" data-id="${esc(p.id)}" ${(!canSell || out) ? "disabled" : ""} class="relative flex flex-col rounded-2xl border border-slate-800 bg-slate-900/80 p-3 text-left transition hover:border-cyan-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40">
+                      ${inCart > 0 ? `<span class="absolute right-2 top-2 grid h-6 min-w-6 place-items-center rounded-full bg-cyan-400 px-1 text-xs font-bold text-slate-950">${num(inCart)}</span>` : ""}
+                      <div class="mb-3 grid h-12 place-items-center rounded-xl bg-slate-800 text-xl font-bold text-slate-500">${esc(p.name.slice(0, 1).toUpperCase())}</div>
+                      <p class="line-clamp-2 flex-1 text-sm font-semibold">${esc(p.name)}</p>
+                      <p class="mt-2 text-sm font-bold tabular-nums text-cyan-300">${esc(money(p.price))}</p>
+                      <p class="mt-1 text-xs ${out ? "text-rose-300" : "text-slate-500"}">${p.track_stock ? (out ? "Habis" : `Stok ${num(p.stock_qty)}`) : "Tanpa stok"}</p>
+                    </button>`;
                   }).join("")}
                 </div>`}
           </section>
@@ -560,27 +480,16 @@
   function renderReceiptBodyHtml(rc) {
     const tenantName = activeMembership()?.tenant?.name || "CARLO COMMERCE";
     return `
-      <div class="text-center">
-        <h2 class="text-lg font-bold">${esc(tenantName.toUpperCase())}</h2>
-        <p class="text-xs">${esc(rc.receiptNumber || "Belum lunas")} · ${esc(shortNo(rc.orderNumber))}</p>
-      </div>
-      <div class="my-3 border-y border-dashed border-slate-400 py-2 text-xs">
-        <p>${esc(new Date(rc.at).toLocaleString("id-ID"))}</p>
-        <p>Kasir: ${esc(rc.cashier)}</p>
-      </div>
+      <div class="text-center"><h2 class="text-lg font-bold">${esc(tenantName.toUpperCase())}</h2><p class="text-xs">${esc(rc.receiptNumber || "Belum lunas")} · ${esc(shortNo(rc.orderNumber))}</p></div>
+      <div class="my-3 border-y border-dashed border-slate-400 py-2 text-xs"><p>${esc(new Date(rc.at).toLocaleString("id-ID"))}</p><p>Kasir: ${esc(rc.cashier)}</p></div>
       <ul class="space-y-1 text-xs">
-        ${rc.lines.map(l => `
-          <li>
-            <div class="flex justify-between"><span>${num(l.qty)}× ${esc(l.name)}</span><span>${esc(money(l.qty * l.price))}</span></div>
-            ${l.note ? `<p class="pl-4 text-[11px] text-slate-500">↳ ${esc(l.note)}</p>` : ""}
-          </li>`).join("")}
+        ${rc.lines.map(l => `<li><div class="flex justify-between"><span>${num(l.qty)}× ${esc(l.name)}</span><span>${esc(money(l.qty * l.price))}</span></div>${l.note ? `<p class="pl-4 text-[11px] text-slate-500">↳ ${esc(l.note)}</p>` : ""}</li>`).join("")}
       </ul>
       <div class="mt-3 space-y-1 border-t border-dashed border-slate-400 pt-2 text-sm">
         <div class="flex justify-between"><span>Subtotal</span><span>${esc(money(rc.subtotal))}</span></div>
         ${rc.discount > 0 ? `<div class="flex justify-between"><span>Diskon</span><span>−${esc(money(rc.discount))}</span></div>` : ""}
         <div class="flex justify-between font-bold"><span>Total</span><span>${esc(money(rc.total))}</span></div>
-        ${rc.pending
-          ? `<p class="pt-1 text-center text-xs font-semibold">MENUNGGU PEMBAYARAN (${esc(rc.method)})</p>`
+        ${rc.pending ? `<p class="pt-1 text-center text-xs font-semibold">MENUNGGU PEMBAYARAN (${esc(rc.method)})</p>`
           : `<div class="flex justify-between"><span>${esc(rc.method)}</span><span>${esc(money(rc.paid || rc.total))}</span></div>
              ${rc.paid > 0 ? `<div class="flex justify-between"><span>Kembalian</span><span>${esc(money(rc.change))}</span></div>` : ""}`}
       </div>
@@ -595,46 +504,34 @@
       const o = ctx.createOscillator(); const g = ctx.createGain();
       o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
       const t = ctx.currentTime + i * 0.18;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
       o.start(t); o.stop(t + 0.17);
     });
   }
 
   async function loadKds() {
     const tid = tenantId(); if (!tid) return;
-    const { data, error } = await sb
-      .from("orders")
+    const { data, error } = await sb.from("orders")
       .select("id,order_number,customer_name,source,order_type,status,payment_status,notes,created_at,delivery_address,order_items(product_name,quantity,note)")
-      .eq("tenant_id", tid)
-      .in("status", ["new", "confirmed", "preparing", "ready"])
-      .order("created_at", { ascending: true });
-    if (error) {
-      state.kds.error = error.message;
-      if (state.route === "kds") renderPage();
-      return;
-    }
+      .eq("tenant_id", tid).in("status", ["new", "confirmed", "preparing", "ready"]).order("created_at", { ascending: true });
+    if (error) { state.kds.error = error.message; if (state.route === "kds") renderPage(); return; }
     state.kds.error = "";
     const list = data || [];
     const fresh = list.filter(o => o.status === "new" && !state.kds.seen.has(o.id));
-    if (state.kds.initialized && fresh.length > 0) kdsBeep(); // Fix: order pertama tetap berbunyi!
+    if (state.kds.initialized && fresh.length > 0) kdsBeep();
     list.forEach(o => state.kds.seen.add(o.id));
-    state.kds.initialized = true;
-    state.kds.orders = list;
-    state.kds.loaded = true;
+    state.kds.initialized = true; state.kds.orders = list; state.kds.loaded = true;
     if (state.route === "kds") renderPage();
   }
 
   function updateKdsTimersDom() {
     const now = Date.now();
     document.querySelectorAll("[data-kds-timer]").forEach(el => {
-      const iso = el.getAttribute("data-kds-timer");
-      const status = el.getAttribute("data-kds-status");
-      const a = ageOf(iso, now);
+      const a = ageOf(el.getAttribute("data-kds-timer"), now);
+      const st = el.getAttribute("data-kds-status");
       el.textContent = a.label;
-      const late = status !== "ready" && a.minutes >= 15;
-      const warn = status !== "ready" && a.minutes >= 8 && !late;
+      const late = st !== "ready" && a.minutes >= 15;
+      const warn = st !== "ready" && a.minutes >= 8 && !late;
       el.className = "font-mono text-lg font-bold tabular-nums " + (late ? "text-rose-300" : warn ? "text-amber-300" : "text-slate-200");
       const cardEl = el.closest("article");
       if (cardEl) {
@@ -648,11 +545,8 @@
   }
 
   function mountKds() {
-    state.kds.seen = new Set();
-    state.kds.initialized = false;
-    state.kds.loaded = false;
-    renderPage();
-    loadKds();
+    state.kds.seen = new Set(); state.kds.initialized = false; state.kds.loaded = false;
+    renderPage(); loadKds();
     const tid = tenantId();
     const debounced = debounce(loadKds, 400);
     const ch = sb.channel(`kds-${tid}`)
@@ -660,7 +554,7 @@
       .on("postgres_changes", { event: "*", schema: "public", table: "order_items", filter: `tenant_id=eq.${tid}` }, debounced)
       .subscribe(st => { state.kds.live = st === "SUBSCRIBED"; if (state.route === "kds") renderPage(); });
     const poll = setInterval(loadKds, 20000);
-    const tick = setInterval(updateKdsTimersDom, 1000); // Update DOM langsung tanpa re-render penuh
+    const tick = setInterval(updateKdsTimersDom, 1000);
     state.cleanup = () => { sb.removeChannel(ch); clearInterval(poll); clearInterval(tick); };
   }
 
@@ -675,21 +569,17 @@
       { key: "preparing", title: "Diproses", hint: "Sedang dimasak", accent: "border-amber-500/60 text-amber-300", statuses: ["preparing"] },
       { key: "ready", title: "Siap", hint: "Siap diambil / diantar", accent: "border-emerald-500/60 text-emerald-300", statuses: ["ready"] }
     ];
-
-    function kdsActions(o) {
-      if (o.status === "new" || o.status === "confirmed") return { primary: { label: "Mulai masak", to: "preparing" } };
-      if (o.status === "preparing") return { primary: { label: "Tandai siap", to: "ready" }, back: "new" };
-      return o.order_type === "delivery"
-        ? { primary: { label: "Serahkan ke kurir", to: "delivering" }, back: "preparing" }
-        : { primary: { label: "Selesai diambil", to: "completed" }, back: "preparing" };
-    }
+    const kdsActions = o => (o.status === "new" || o.status === "confirmed")
+      ? { primary: { label: "Mulai masak", to: "preparing" } }
+      : o.status === "preparing"
+        ? { primary: { label: "Tandai siap", to: "ready" }, back: "new" }
+        : o.order_type === "delivery"
+          ? { primary: { label: "Serahkan ke kurir", to: "delivering" }, back: "preparing" }
+          : { primary: { label: "Selesai diambil", to: "completed" }, back: "preparing" };
 
     return `
       <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-bold">Dapur (KDS)</h1>
-          <p class="text-xs text-slate-400">Antrean dapur real-time · tiket baru berbunyi jika suara aktif</p>
-        </div>
+        <div><h1 class="text-2xl font-bold">Dapur (KDS)</h1><p class="text-xs text-slate-400">Antrean dapur real-time · tiket baru berbunyi jika suara aktif</p></div>
         <div class="flex w-full flex-wrap items-center gap-2 lg:w-auto">
           <div class="flex max-w-full gap-1 overflow-x-auto rounded-xl border border-slate-800 bg-slate-900 p-1">
             ${FILTERS.map(([k, l]) => `<button data-action="kds-filter" data-val="${k}" class="min-h-9 whitespace-nowrap rounded-lg px-3 text-sm ${kds.filter === k ? "bg-cyan-500 font-semibold text-slate-950" : "text-slate-300 hover:bg-slate-800"}">${l}</button>`).join("")}
@@ -703,59 +593,45 @@
       <div class="grid gap-4 lg:grid-cols-3">
         ${COLUMNS.map(col => {
           const tickets = visible.filter(o => col.statuses.includes(o.status));
-          return `
-            <section class="min-w-0">
-              <div class="mb-3 flex items-center justify-between rounded-xl border-l-4 bg-slate-900/80 px-4 py-3 ${col.accent}">
-                <div><h2 class="text-lg font-bold">${col.title}</h2><p class="text-xs text-slate-400">${col.hint}</p></div>
-                <span class="grid h-9 min-w-9 place-items-center rounded-full bg-slate-800 px-2 text-lg font-bold">${tickets.length}</span>
-              </div>
-              <div class="space-y-3">
-                ${tickets.length === 0
-                  ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">${kds.loaded ? "Tidak ada tiket" : "Memuat…"}</p>`
-                  : tickets.map(o => {
-                      const a = ageOf(o.created_at, now);
-                      const late = o.status !== "ready" && a.minutes >= 15;
-                      const warn = o.status !== "ready" && a.minutes >= 8 && !late;
-                      const act = kdsActions(o);
-                      const busy = kds.pending === o.id;
-                      return `
-                        <article class="rounded-2xl border bg-slate-900/80 p-4 ${late ? "border-rose-500/70" : warn ? "border-amber-500/50" : "border-slate-800"}">
-                          <div class="flex items-start justify-between gap-3">
-                            <div class="min-w-0">
-                              <p class="text-xl font-bold">${esc(shortNo(o.order_number))}</p>
-                              <p class="truncate text-sm text-slate-300">${esc(o.customer_name || "—")}</p>
-                            </div>
-                            <div class="text-right">
-                              <p data-kds-timer="${esc(o.created_at)}" data-kds-status="${esc(o.status)}" class="font-mono text-lg font-bold tabular-nums ${late ? "text-rose-300" : warn ? "text-amber-300" : "text-slate-200"}">${a.label}</p>
-                              <p data-kds-late class="text-[11px] font-semibold text-rose-300 ${late ? "" : "hidden"}">TERLAMBAT</p>
-                            </div>
-                          </div>
-                          <div class="mt-2 flex flex-wrap gap-2">
-                            ${badgeHtml(SOURCE_LABEL[o.source] || o.source, "slate")}
-                            ${badgeHtml(TYPE_LABEL[o.order_type] || o.order_type, "slate")}
-                            ${o.payment_status === "paid" ? badgeHtml("Lunas", "emerald") : badgeHtml("Belum bayar", "amber")}
-                          </div>
-                          <ul class="mt-3 space-y-2 border-t border-slate-800 pt-3">
-                            ${(o.order_items || []).map(l => `
-                              <li class="flex gap-3">
-                                <span class="w-10 shrink-0 text-lg font-bold tabular-nums text-cyan-300">${num(l.quantity)}×</span>
-                                <div>
-                                  <p class="text-base font-medium">${esc(l.product_name)}</p>
-                                  ${l.note ? `<p class="text-sm text-amber-300">↳ ${esc(l.note)}</p>` : ""}
-                                </div>
-                              </li>`).join("")}
-                          </ul>
-                          ${o.notes ? `<p class="mt-3 rounded-lg bg-amber-950/40 px-3 py-2 text-sm text-amber-200">📝 ${esc(o.notes)}</p>` : ""}
-                          ${o.order_type === "delivery" && o.delivery_address ? `<p class="mt-2 text-xs text-slate-400">📍 ${esc(o.delivery_address)}</p>` : ""}
-                          ${operate ? `
-                            <div class="mt-4 flex gap-2">
-                              ${act.back ? `<button data-action="kds-move" data-id="${esc(o.id)}" data-to="${act.back}" ${busy ? "disabled" : ""} class="min-h-12 rounded-xl border border-slate-700 px-4 text-sm hover:bg-slate-800 disabled:opacity-40">↩</button>` : ""}
-                              <button data-action="kds-move" data-id="${esc(o.id)}" data-to="${act.primary.to}" ${busy ? "disabled" : ""} class="min-h-12 flex-1 rounded-xl bg-cyan-400 text-base font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-50">${act.primary.label}</button>
-                            </div>` : ""}
-                        </article>`;
-                    }).join("")}
-              </div>
-            </section>`;
+          return `<section class="min-w-0">
+            <div class="mb-3 flex items-center justify-between rounded-xl border-l-4 bg-slate-900/80 px-4 py-3 ${col.accent}">
+              <div><h2 class="text-lg font-bold">${col.title}</h2><p class="text-xs text-slate-400">${col.hint}</p></div>
+              <span class="grid h-9 min-w-9 place-items-center rounded-full bg-slate-800 px-2 text-lg font-bold">${tickets.length}</span>
+            </div>
+            <div class="space-y-3">
+              ${tickets.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-6 text-center text-sm text-slate-500">${kds.loaded ? "Tidak ada tiket" : "Memuat…"}</p>`
+                : tickets.map(o => {
+                    const a = ageOf(o.created_at, now);
+                    const late = o.status !== "ready" && a.minutes >= 15;
+                    const warn = o.status !== "ready" && a.minutes >= 8 && !late;
+                    const act = kdsActions(o);
+                    const busy = kds.pending === o.id;
+                    return `<article class="rounded-2xl border bg-slate-900/80 p-4 ${late ? "border-rose-500/70" : warn ? "border-amber-500/50" : "border-slate-800"}">
+                      <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0"><p class="text-xl font-bold">${esc(shortNo(o.order_number))}</p><p class="truncate text-sm text-slate-300">${esc(o.customer_name || "—")}</p></div>
+                        <div class="text-right">
+                          <p data-kds-timer="${esc(o.created_at)}" data-kds-status="${esc(o.status)}" class="font-mono text-lg font-bold tabular-nums ${late ? "text-rose-300" : warn ? "text-amber-300" : "text-slate-200"}">${a.label}</p>
+                          <p data-kds-late class="text-[11px] font-semibold text-rose-300 ${late ? "" : "hidden"}">TERLAMBAT</p>
+                        </div>
+                      </div>
+                      <div class="mt-2 flex flex-wrap gap-2">
+                        ${badgeHtml(SOURCE_LABEL[o.source] || o.source, "slate")}
+                        ${badgeHtml(TYPE_LABEL[o.order_type] || o.order_type, "slate")}
+                        ${o.payment_status === "paid" ? badgeHtml("Lunas", "emerald") : badgeHtml("Belum bayar", "amber")}
+                      </div>
+                      <ul class="mt-3 space-y-2 border-t border-slate-800 pt-3">
+                        ${(o.order_items || []).map(l => `<li class="flex gap-3"><span class="w-10 shrink-0 text-lg font-bold tabular-nums text-cyan-300">${num(l.quantity)}×</span><div><p class="text-base font-medium">${esc(l.product_name)}</p>${l.note ? `<p class="text-sm text-amber-300">↳ ${esc(l.note)}</p>` : ""}</div></li>`).join("")}
+                      </ul>
+                      ${o.notes ? `<p class="mt-3 rounded-lg bg-amber-950/40 px-3 py-2 text-sm text-amber-200">📝 ${esc(o.notes)}</p>` : ""}
+                      ${o.order_type === "delivery" && o.delivery_address ? `<p class="mt-2 text-xs text-slate-400">📍 ${esc(o.delivery_address)}</p>` : ""}
+                      ${operate ? `<div class="mt-4 flex gap-2">
+                        ${act.back ? `<button data-action="kds-move" data-id="${esc(o.id)}" data-to="${act.back}" ${busy ? "disabled" : ""} class="min-h-12 rounded-xl border border-slate-700 px-4 text-sm hover:bg-slate-800 disabled:opacity-40">↩</button>` : ""}
+                        <button data-action="kds-move" data-id="${esc(o.id)}" data-to="${act.primary.to}" ${busy ? "disabled" : ""} class="min-h-12 flex-1 rounded-xl bg-cyan-400 text-base font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-50">${act.primary.label}</button>
+                      </div>` : ""}
+                    </article>`;
+                  }).join("")}
+            </div>
+          </section>`;
         }).join("")}
       </div>`;
   }
@@ -763,41 +639,39 @@
   /* ───────────────────────── ROUTE: ORDERS ───────────────────────── */
   async function loadOrders() {
     const tid = tenantId(); if (!tid) return;
-    const o = await sb.from("orders")
-      .select("id,order_number,customer_name,customer_phone,delivery_address,source,order_type,status,payment_status,payment_method,total,created_at")
-      .eq("tenant_id", tid).order("created_at", { ascending: false }).limit(60);
-    if (o.error) {
-      state.ord.error = o.error.message;
-      state.ord.loading = false;
-      if (state.route === "orders") renderPage();
-      return;
-    }
-    const list = (o.data || []).map(x => ({ ...x, total: Number(x.total) }));
+    const [o, m, sh] = await Promise.all([
+      sb.from("orders")
+        .select("id,order_number,customer_name,customer_phone,delivery_address,source,order_type,status,payment_status,payment_method,subtotal,discount,total,created_at")
+        .eq("tenant_id", tid).order("created_at", { ascending: false }).limit(60),
+      sb.from("payment_methods").select("id,code,display_name,method_type").eq("tenant_id", tid).eq("is_active", true).order("created_at"),
+      sb.from("cashier_shifts").select("id").eq("tenant_id", tid).eq("status", "open").order("opened_at", { ascending: false }).limit(1).maybeSingle()
+    ]);
+    if (o.error) { state.ord.error = o.error.message; state.ord.loading = false; if (state.route === "orders") renderPage(); return; }
+    state.ord.methods = m.data || [];
+    state.ord.openShiftId = sh.data?.id || null;
+    const list = (o.data || []).map(x => ({ ...x, subtotal: Number(x.subtotal), discount: Number(x.discount), total: Number(x.total) }));
     state.ord.orders = list;
     const ids = list.map(x => x.id);
     if (ids.length) {
       const [i, p, r] = await Promise.all([
-        sb.from("order_items").select("order_id,product_name,quantity,note").eq("tenant_id", tid).in("order_id", ids),
+        sb.from("order_items").select("order_id,product_name,quantity,unit_price,note").eq("tenant_id", tid).in("order_id", ids),
         sb.from("payments").select("id,order_id,status,amount,provider_reference").eq("tenant_id", tid).in("order_id", ids),
         sb.from("refunds").select("id,order_id,status,amount,reason").eq("tenant_id", tid).in("order_id", ids)
       ]);
       const subErr = i.error || p.error || r.error;
       state.ord.error = subErr ? subErr.message : "";
-      state.ord.items = (i.data || []).map(x => ({ ...x, quantity: Number(x.quantity) }));
+      state.ord.items = (i.data || []).map(x => ({ ...x, quantity: Number(x.quantity), unit_price: Number(x.unit_price) }));
       state.ord.pays = (p.data || []).map(x => ({ ...x, amount: Number(x.amount) }));
       state.ord.refunds = (r.data || []).map(x => ({ ...x, amount: Number(x.amount) }));
     } else {
-      state.ord.error = "";
-      state.ord.items = []; state.ord.pays = []; state.ord.refunds = [];
+      state.ord.error = ""; state.ord.items = []; state.ord.pays = []; state.ord.refunds = [];
     }
     state.ord.loading = false;
     if (state.route === "orders") renderPage();
   }
 
   function mountOrders() {
-    state.ord.loading = true;
-    renderPage();
-    loadOrders();
+    state.ord.loading = true; renderPage(); loadOrders();
     const tid = tenantId();
     const debounced = debounce(loadOrders, 400);
     const ch = sb.channel(`orders-${tid}`)
@@ -826,12 +700,9 @@
     const toneOf = s => s === "completed" ? "emerald" : s === "cancelled" ? "rose" : s === "ready" ? "cyan" : "amber";
 
     return `
-      <div class="mb-4">
-        <h1 class="text-2xl font-bold">Pesanan</h1>
-        <p class="text-xs text-slate-400">60 pesanan terbaru · diperbarui otomatis</p>
-      </div>
+      <div class="mb-4"><h1 class="text-2xl font-bold">Pesanan</h1><p class="text-xs text-slate-400">60 pesanan terbaru · diperbarui otomatis</p></div>
       ${errorHtml(ord.error, "ord-clear-err")}
-      ${pendingCount > 0 && moneyRole ? `<div class="mb-3 rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">${pendingCount} pembayaran menunggu konfirmasi (QRIS/transfer). Cocokkan dengan mutasi sebelum mengonfirmasi.</div>` : ""}
+      ${pendingCount > 0 && moneyRole ? `<div class="mb-3 rounded-xl border border-amber-800/60 bg-amber-950/30 p-3 text-sm text-amber-200">${pendingCount} pembayaran menunggu konfirmasi (QRIS/VA/transfer). Pembayaran BorderPay otomatis lunas saat sukses.</div>` : ""}
       <div class="mb-3 flex gap-2 overflow-x-auto">
         ${TABS.map(([k, l]) => `<button data-action="ord-tab" data-val="${k}" class="min-h-10 whitespace-nowrap rounded-full px-4 text-sm ${ord.tab === k ? "bg-cyan-500 font-semibold text-slate-950" : "border border-slate-700 bg-slate-900 text-slate-300"}">${l}</button>`).join("")}
       </div>
@@ -848,45 +719,42 @@
               const canCourierMove = courierOnly && o.order_type === "delivery" && (o.status === "ready" || o.status === "delivering");
               const nextTo = o.status === "ready" && o.order_type !== "delivery" ? "completed" : next?.to;
               const nextLabel = o.status === "ready" && o.order_type !== "delivery" ? "Selesai" : next?.label;
-              return `
-                <article class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-                  <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0">
-                      <p class="text-lg font-bold">${esc(shortNo(o.order_number))} <span class="text-sm font-normal text-slate-400">· ${esc(o.customer_name || "Tanpa nama")}</span></p>
-                      <p class="text-xs text-slate-500">${esc(new Date(o.created_at).toLocaleString("id-ID"))} · ${esc(SOURCE_LABEL[o.source] || o.source)} · ${esc(TYPE_LABEL[o.order_type] || o.order_type)}</p>
-                    </div>
-                    <p class="font-bold tabular-nums text-cyan-300">${esc(money(o.total))}</p>
+              const canSettle = moneyRole && o.payment_status === "unpaid" && o.status !== "cancelled";
+              return `<article class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-lg font-bold">${esc(shortNo(o.order_number))} <span class="text-sm font-normal text-slate-400">· ${esc(o.customer_name || "Tanpa nama")}</span></p>
+                    <p class="text-xs text-slate-500">${esc(new Date(o.created_at).toLocaleString("id-ID"))} · ${esc(SOURCE_LABEL[o.source] || o.source)} · ${esc(TYPE_LABEL[o.order_type] || o.order_type)}</p>
                   </div>
-                  <div class="mt-2 flex flex-wrap gap-2">
-                    ${badgeHtml(STATUS_LABEL[o.status] || o.status, toneOf(o.status))}
-                    ${badgeHtml(PAY_LABEL[o.payment_status] || o.payment_status, o.payment_status === "paid" ? "emerald" : o.payment_status === "refunded" ? "slate" : "amber")}
-                    ${o.payment_method ? badgeHtml(o.payment_method.toUpperCase(), "slate") : ""}
-                  </div>
-                  <ul class="mt-3 space-y-1 text-sm text-slate-300">
-                    ${its.map(i => `<li>${num(i.quantity)}× ${esc(i.product_name)}${i.note ? `<span class="text-amber-300"> — ${esc(i.note)}</span>` : ""}</li>`).join("")}
-                  </ul>
-                  ${o.order_type === "delivery" && (o.delivery_address || o.customer_phone) ? `<p class="mt-2 text-xs text-slate-400">📍 ${esc(o.delivery_address || "—")} ${o.customer_phone ? `· ☎ ${esc(o.customer_phone)}` : ""}</p>` : ""}
-                  ${rfs.map(r => `
-                    <div class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 p-2 text-xs">
-                      <span>Refund ${esc(money(r.amount))} — ${esc(r.reason)} ${badgeHtml(r.status === "requested" ? "menunggu" : r.status === "completed" ? "selesai" : r.status === "rejected" ? "ditolak" : r.status, r.status === "completed" ? "emerald" : r.status === "rejected" ? "rose" : "amber")}</span>
-                      ${admin && r.status === "requested" ? `
-                        <span class="flex gap-2">
-                          <button data-action="ord-refund-decide" data-id="${esc(r.id)}" data-approve="1" ${ord.busy === r.id ? "disabled" : ""} class="min-h-9 rounded-lg bg-cyan-400 px-3 font-semibold text-slate-950 disabled:opacity-40">Setujui</button>
-                          <button data-action="ord-refund-decide" data-id="${esc(r.id)}" data-approve="0" ${ord.busy === r.id ? "disabled" : ""} class="min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-40">Tolak</button>
-                        </span>` : ""}
-                    </div>`).join("")}
-                  <div class="mt-3 flex flex-wrap gap-2">
-                    ${pend && moneyRole ? `
-                      <button data-action="ord-open-confirm" data-oid="${esc(o.id)}" data-pid="${esc(pend.id)}" class="min-h-10 rounded-xl bg-cyan-400 px-3 text-sm font-bold text-slate-950">Konfirmasi bayar</button>
-                      <button data-action="ord-reject-pay" data-pid="${esc(pend.id)}" ${ord.busy === pend.id ? "disabled" : ""} class="min-h-10 rounded-xl border border-slate-700 px-3 text-sm hover:bg-slate-800 disabled:opacity-40">Tolak bayar</button>` : ""}
-                    ${next && (staff || canCourierMove) ? `
-                      <button data-action="ord-next" data-id="${esc(o.id)}" data-to="${nextTo}" ${ord.busy === o.id ? "disabled" : ""} class="min-h-10 rounded-xl border border-slate-700 px-3 text-sm hover:bg-slate-800 disabled:opacity-40">${nextLabel}</button>` : ""}
-                    ${staff && !FINAL_STATUS.includes(o.status) && o.payment_status !== "paid" ? `
-                      <button data-action="ord-cancel" data-id="${esc(o.id)}" data-no="${esc(shortNo(o.order_number))}" ${ord.busy === o.id ? "disabled" : ""} class="min-h-10 rounded-xl px-3 text-sm text-rose-300 hover:bg-rose-950/40 disabled:opacity-40">Batalkan</button>` : ""}
-                    ${moneyRole && conf && o.payment_status === "paid" && conf.amount - refunded > 0 ? `
-                      <button data-action="ord-open-refund" data-oid="${esc(o.id)}" data-max="${conf.amount - refunded}" class="min-h-10 rounded-xl px-3 text-sm text-amber-300 hover:bg-amber-950/40">Ajukan refund</button>` : ""}
-                  </div>
-                </article>`;
+                  <p class="font-bold tabular-nums text-cyan-300">${esc(money(o.total))}</p>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2">
+                  ${badgeHtml(STATUS_LABEL[o.status] || o.status, toneOf(o.status))}
+                  ${badgeHtml(PAY_LABEL[o.payment_status] || o.payment_status, o.payment_status === "paid" ? "emerald" : o.payment_status === "refunded" ? "slate" : "amber")}
+                  ${o.payment_method ? badgeHtml(o.payment_method.toUpperCase(), "slate") : ""}
+                  ${pend?.provider_reference ? badgeHtml("Ref: " + pend.provider_reference, "cyan") : ""}
+                </div>
+                <ul class="mt-3 space-y-1 text-sm text-slate-300">
+                  ${its.map(i => `<li>${num(i.quantity)}× ${esc(i.product_name)}${i.note ? `<span class="text-amber-300"> — ${esc(i.note)}</span>` : ""}</li>`).join("")}
+                </ul>
+                ${o.order_type === "delivery" && (o.delivery_address || o.customer_phone) ? `<p class="mt-2 text-xs text-slate-400">📍 ${esc(o.delivery_address || "—")} ${o.customer_phone ? `· ☎ ${esc(o.customer_phone)}` : ""}</p>` : ""}
+                ${rfs.map(r => `<div class="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950 p-2 text-xs">
+                  <span>Refund ${esc(money(r.amount))} — ${esc(r.reason)} ${badgeHtml(r.status === "requested" ? "menunggu" : r.status === "completed" ? "selesai" : r.status === "rejected" ? "ditolak" : r.status, r.status === "completed" ? "emerald" : r.status === "rejected" ? "rose" : "amber")}</span>
+                  ${admin && r.status === "requested" ? `<span class="flex gap-2">
+                    <button data-action="ord-refund-decide" data-id="${esc(r.id)}" data-approve="1" ${ord.busy === r.id ? "disabled" : ""} class="min-h-9 rounded-lg bg-cyan-400 px-3 font-semibold text-slate-950 disabled:opacity-40">Setujui</button>
+                    <button data-action="ord-refund-decide" data-id="${esc(r.id)}" data-approve="0" ${ord.busy === r.id ? "disabled" : ""} class="min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-40">Tolak</button>
+                  </span>` : ""}
+                </div>`).join("")}
+                <div class="mt-3 flex flex-wrap gap-2">
+                  ${pend && moneyRole ? `
+                    <button data-action="ord-open-confirm" data-oid="${esc(o.id)}" data-pid="${esc(pend.id)}" class="min-h-10 rounded-xl bg-cyan-400 px-3 text-sm font-bold text-slate-950">Konfirmasi bayar</button>
+                    <button data-action="ord-reject-pay" data-pid="${esc(pend.id)}" ${ord.busy === pend.id ? "disabled" : ""} class="min-h-10 rounded-xl border border-slate-700 px-3 text-sm hover:bg-slate-800 disabled:opacity-40">Tolak bayar</button>` : ""}
+                  ${canSettle ? `<button data-action="ord-open-settle" data-oid="${esc(o.id)}" class="min-h-10 rounded-xl ${pend ? "border border-emerald-700 text-emerald-300 hover:bg-emerald-950/40" : "bg-emerald-400 font-bold text-slate-950 hover:bg-emerald-300"} px-3 text-sm">${pend ? "Bayar cara lain" : "Bayar / Lunasi"}</button>` : ""}
+                  ${next && (staff || canCourierMove) ? `<button data-action="ord-next" data-id="${esc(o.id)}" data-to="${nextTo}" ${ord.busy === o.id ? "disabled" : ""} class="min-h-10 rounded-xl border border-slate-700 px-3 text-sm hover:bg-slate-800 disabled:opacity-40">${nextLabel}</button>` : ""}
+                  ${staff && !FINAL_STATUS.includes(o.status) && o.payment_status !== "paid" ? `<button data-action="ord-cancel" data-id="${esc(o.id)}" data-no="${esc(shortNo(o.order_number))}" ${ord.busy === o.id ? "disabled" : ""} class="min-h-10 rounded-xl px-3 text-sm text-rose-300 hover:bg-rose-950/40 disabled:opacity-40">Batalkan</button>` : ""}
+                  ${moneyRole && conf && o.payment_status === "paid" && conf.amount - refunded > 0 ? `<button data-action="ord-open-refund" data-oid="${esc(o.id)}" data-max="${conf.amount - refunded}" class="min-h-10 rounded-xl px-3 text-sm text-amber-300 hover:bg-amber-950/40">Ajukan refund</button>` : ""}
+                </div>
+              </article>`;
             }).join("")}
           </div>`}`;
   }
@@ -901,68 +769,50 @@
     const err = p.error || c.error;
     state.prod.error = err ? err.message : "";
     state.prod.rows = (p.data || []).map(r => ({
-      ...r,
-      price: Number(r.price),
-      cost: r.cost_price == null ? null : Number(r.cost_price),
-      stock_qty: Number(r.stock_qty),
-      low_stock_threshold: r.low_stock_threshold == null ? null : Number(r.low_stock_threshold)
+      ...r, price: Number(r.price), cost: r.cost_price == null ? null : Number(r.cost_price),
+      stock_qty: Number(r.stock_qty), low_stock_threshold: r.low_stock_threshold == null ? null : Number(r.low_stock_threshold)
     }));
     state.prod.cats = c.data || [];
     state.prod.loading = false;
     if (state.route === "products") { renderPage(); renderModal(); }
   }
 
-  function mountProducts() {
-    state.prod.loading = true;
-    renderPage();
-    loadProducts();
-  }
+  function mountProducts() { state.prod.loading = true; renderPage(); loadProducts(); }
 
   function renderProductsHtml() {
-    const pr = state.prod;
-    const admin = can("owner", "admin");
+    const pr = state.prod; const admin = can("owner", "admin");
     const catName = id => pr.cats.find(c => c.id === id)?.name || "—";
     const shown = pr.rows.filter(r => (pr.showInactive || r.is_active) && `${r.name} ${r.sku || ""}`.toLowerCase().includes(pr.q.toLowerCase()));
     const isLow = p => p.track_stock && p.low_stock_threshold != null && p.stock_qty <= p.low_stock_threshold;
 
     return `
       <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 class="text-2xl font-bold">Produk</h1>
-          <p class="text-xs text-slate-400">${admin ? "Tambah dan ubah harga, stok (via penyesuaian), dan status produk" : "Hanya owner/admin yang dapat mengubah produk"}</p>
-        </div>
+        <div><h1 class="text-2xl font-bold">Produk</h1><p class="text-xs text-slate-400">${admin ? "Urutan alfabet produk aktif menjadi nomor menu otomatis di bot WhatsApp" : "Hanya owner/admin yang dapat mengubah produk"}</p></div>
         ${admin ? `<button data-action="prod-new" class="min-h-11 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 hover:bg-cyan-300">+ Tambah produk</button>` : ""}
       </div>
       ${errorHtml(pr.error, "prod-clear-err")}
       <div class="mb-3 flex flex-wrap items-center gap-3">
         <input data-prod-input="q" value="${esc(pr.q)}" placeholder="Cari nama atau SKU…" class="min-h-11 w-full max-w-xs rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
-        <label class="flex items-center gap-2 text-sm text-slate-300">
-          <input type="checkbox" data-action="prod-show-inactive" ${pr.showInactive ? "checked" : ""} /> Tampilkan nonaktif
-        </label>
+        <label class="flex items-center gap-2 text-sm text-slate-300"><input type="checkbox" data-action="prod-show-inactive" ${pr.showInactive ? "checked" : ""} /> Tampilkan nonaktif</label>
       </div>
       ${pr.loading ? `<p class="p-8 text-center text-sm text-slate-400">Memuat…</p>`
         : shown.length === 0 ? `<p class="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-500">Belum ada produk.</p>`
         : `<div class="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/80">
             <table class="w-full min-w-[680px] text-sm">
-              <thead class="text-left text-xs text-slate-400">
-                <tr class="border-b border-slate-800">
-                  <th class="p-3">Produk</th><th class="p-3">Kategori</th><th class="p-3 text-right">Harga</th><th class="p-3 text-right">Stok</th><th class="p-3">Status</th>${admin ? `<th class="p-3"></th>` : ""}
-                </tr>
-              </thead>
+              <thead class="text-left text-xs text-slate-400"><tr class="border-b border-slate-800"><th class="p-3">Produk</th><th class="p-3">Kategori</th><th class="p-3 text-right">Harga</th><th class="p-3 text-right">Stok</th><th class="p-3">Status</th>${admin ? `<th class="p-3"></th>` : ""}</tr></thead>
               <tbody>
-                ${shown.map(p => `
-                  <tr class="border-b border-slate-800/60 last:border-0">
-                    <td class="p-3"><p class="font-medium">${esc(p.name)}</p><p class="text-xs text-slate-500">${esc(p.sku || "tanpa SKU")}</p></td>
-                    <td class="p-3 text-slate-300">${esc(catName(p.category_id))}</td>
-                    <td class="p-3 text-right tabular-nums">${esc(money(p.price))}${p.cost != null ? `<p class="text-xs text-slate-500">HPP ${esc(money(p.cost))}</p>` : ""}</td>
-                    <td class="p-3 text-right tabular-nums">${p.track_stock ? `<span class="${isLow(p) ? "font-semibold text-rose-300" : ""}">${num(p.stock_qty)}${isLow(p) ? " ⚠" : ""}</span>` : `<span class="text-slate-500">—</span>`}</td>
-                    <td class="p-3">${p.is_active ? badgeHtml("Aktif", "emerald") : badgeHtml("Nonaktif", "slate")}</td>
-                    ${admin ? `<td class="p-3 text-right"><div class="flex justify-end gap-2">
-                      ${p.track_stock ? `<button data-action="prod-stock" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-cyan-700/60 px-3 text-xs text-cyan-300 hover:bg-cyan-950">Atur stok</button>` : ""}
-                      <button data-action="prod-edit" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs hover:bg-slate-800">Ubah</button>
-                      <button data-action="prod-toggle" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs hover:bg-slate-800">${p.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
-                    </div></td>` : ""}
-                  </tr>`).join("")}
+                ${shown.map(p => `<tr class="border-b border-slate-800/60 last:border-0">
+                  <td class="p-3"><p class="font-medium">${esc(p.name)}</p><p class="text-xs text-slate-500">${esc(p.sku || "tanpa SKU")}</p></td>
+                  <td class="p-3 text-slate-300">${esc(catName(p.category_id))}</td>
+                  <td class="p-3 text-right tabular-nums">${esc(money(p.price))}${p.cost != null ? `<p class="text-xs text-slate-500">HPP ${esc(money(p.cost))}</p>` : ""}</td>
+                  <td class="p-3 text-right tabular-nums">${p.track_stock ? `<span class="${isLow(p) ? "font-semibold text-rose-300" : ""}">${num(p.stock_qty)}${isLow(p) ? " ⚠" : ""}</span>` : `<span class="text-slate-500">—</span>`}</td>
+                  <td class="p-3">${p.is_active ? badgeHtml("Aktif", "emerald") : badgeHtml("Nonaktif", "slate")}</td>
+                  ${admin ? `<td class="p-3 text-right"><div class="flex justify-end gap-2">
+                    ${p.track_stock ? `<button data-action="prod-stock" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-cyan-700/60 px-3 text-xs text-cyan-300 hover:bg-cyan-950">Atur stok</button>` : ""}
+                    <button data-action="prod-edit" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs hover:bg-slate-800">Ubah</button>
+                    <button data-action="prod-toggle" data-id="${esc(p.id)}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs hover:bg-slate-800">${p.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
+                  </div></td>` : ""}
+                </tr>`).join("")}
               </tbody>
             </table>
           </div>`}`;
@@ -973,43 +823,38 @@
     const tid = tenantId(); if (!tid) return;
     const admin = can("owner", "admin");
     const [mRes, sRes, pRes] = await Promise.all([
-      rpc("list_tenant_members", { p_tenant: tid }).then(d => ({ data: d, error: null })).catch(async () => {
-        // Fallback jika 0004_audit_fixes.sql belum dijalankan
-        return sb.from("memberships").select("id,user_id,role").eq("tenant_id", tid).order("created_at");
-      }),
+      rpc("list_tenant_members", { p_tenant: tid }).then(d => ({ data: d, error: null })).catch(() => sb.from("memberships").select("id,user_id,role").eq("tenant_id", tid).order("created_at")),
       admin ? sb.from("whatsapp_senders").select("id,phone,label,is_active").eq("tenant_id", tid).order("created_at") : Promise.resolve({ data: [], error: null }),
       sb.from("payment_methods").select("id,display_name,method_type,requires_confirmation,is_active").eq("tenant_id", tid).order("created_at")
     ]);
     const e = mRes.error || sRes.error || pRes.error;
     state.set.error = e ? e.message : "";
-    state.set.members = mRes.data || [];
-    state.set.senders = sRes.data || [];
-    state.set.methods = pRes.data || [];
+    state.set.members = mRes.data || []; state.set.senders = sRes.data || []; state.set.methods = pRes.data || [];
     state.set.loading = false;
     if (state.route === "settings") renderPage();
   }
 
-  function mountSettings() {
-    state.set.loading = true;
-    state.set.ok = "";
-    renderPage();
-    loadSettings();
-  }
+  function mountSettings() { state.set.loading = true; state.set.ok = ""; renderPage(); loadSettings(); }
 
   function renderSettingsHtml() {
-    const st = state.set;
-    const m = activeMembership();
-    const owner = can("owner");
-    const admin = can("owner", "admin");
+    const st = state.set; const m = activeMembership();
+    const owner = can("owner"); const admin = can("owner", "admin");
 
     return `
       <div class="max-w-3xl space-y-5">
-        <div>
-          <h1 class="text-2xl font-bold">Pengaturan</h1>
-          <p class="text-xs text-slate-400">${esc(m.tenant.name)} · Peran Anda: ${esc(ROLE_LABEL[m.role] || m.role)}</p>
-        </div>
+        <div><h1 class="text-2xl font-bold">Pengaturan</h1><p class="text-xs text-slate-400">${esc(m.tenant.name)} · Peran Anda: ${esc(ROLE_LABEL[m.role] || m.role)}</p></div>
         ${errorHtml(st.error, "set-clear-err")}
         ${st.ok ? `<p class="rounded-xl bg-emerald-950/50 p-3 text-sm text-emerald-200">${esc(st.ok)}</p>` : ""}
+
+        ${admin ? `
+          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+            <h2 class="font-bold">Integrasi Bot WhatsApp & BorderPay</h2>
+            <p class="mt-1 text-xs text-slate-400">Salin ID Bisnis ini ke Script Properties Google Apps Script sebagai <code class="text-cyan-300">DEFAULT_TENANT_ID</code>.</p>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <code class="flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2.5 text-xs text-cyan-300 select-all">${esc(m.tenant_id)}</code>
+              <button data-action="set-copy-tid" class="min-h-10 rounded-xl border border-slate-700 px-3 text-xs hover:bg-slate-800">Salin ID</button>
+            </div>
+          </section>` : ""}
 
         <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
           <h2 class="font-bold">Stok</h2>
@@ -1024,14 +869,13 @@
           <ul class="mt-3 divide-y divide-slate-800 text-sm">
             ${st.members.map(mb => {
               const canRemove = admin && mb.role !== "owner" && mb.user_id !== state.user.id && (mb.role !== "admin" || owner);
-              return `
-                <li class="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <span>${esc(mb.email || (mb.user_id.slice(0, 8) + "…"))}${mb.user_id === state.user.id ? ` <span class="text-xs text-cyan-400">(Anda)</span>` : ""}</span>
-                  <span class="flex items-center gap-2">
-                    ${badgeHtml(ROLE_LABEL[mb.role] || mb.role, "cyan")}
-                    ${canRemove ? `<button data-action="set-del-member" data-id="${esc(mb.id)}" ${st.busy ? "disabled" : ""} class="rounded-lg px-2 py-1 text-xs text-rose-300 hover:bg-rose-950/40 disabled:opacity-40">Hapus</button>` : ""}
-                  </span>
-                </li>`;
+              return `<li class="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>${esc(mb.email || (mb.user_id.slice(0, 8) + "…"))}${mb.user_id === state.user.id ? ` <span class="text-xs text-cyan-400">(Anda)</span>` : ""}</span>
+                <span class="flex items-center gap-2">
+                  ${badgeHtml(ROLE_LABEL[mb.role] || mb.role, "cyan")}
+                  ${canRemove ? `<button data-action="set-del-member" data-id="${esc(mb.id)}" ${st.busy ? "disabled" : ""} class="rounded-lg px-2 py-1 text-xs text-rose-300 hover:bg-rose-950/40 disabled:opacity-40">Hapus</button>` : ""}
+                </span>
+              </li>`;
             }).join("")}
           </ul>
           ${admin ? `
@@ -1041,43 +885,13 @@
                 ${["cashier", "operator", "courier", ...(owner ? ["admin", "owner"] : [])].map(r => `<option value="${r}" ${st.role === r ? "selected" : ""}>${ROLE_LABEL[r]}</option>`).join("")}
               </select>
               <button ${st.busy ? "disabled" : ""} class="min-h-11 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-40">Tambah</button>
-            </form>
-            <p class="mt-2 text-xs text-slate-500">Staf harus mendaftar lebih dulu di halaman login dengan email yang sama.</p>` : ""}
+            </form>` : ""}
         </section>
-
-        ${admin ? `
-          <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-            <h2 class="font-bold">Nomor WhatsApp pemesan</h2>
-            <p class="text-xs text-slate-400">Hanya nomor di daftar ini yang pesannya dibuat menjadi order oleh webhook.</p>
-            <ul class="mt-3 divide-y divide-slate-800 text-sm">
-              ${st.senders.length === 0 ? `<li class="py-3 text-slate-500">Belum ada nomor.</li>` : st.senders.map(s => `
-                <li class="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <span><b class="tabular-nums">+${esc(s.phone)}</b> <span class="text-slate-400">${esc(s.label || "")}</span></span>
-                  <span class="flex items-center gap-2">
-                    ${badgeHtml(s.is_active ? "Aktif" : "Nonaktif", s.is_active ? "emerald" : "slate")}
-                    <button data-action="set-patch-sender" data-id="${esc(s.id)}" ${st.busy ? "disabled" : ""} class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs hover:bg-slate-800 disabled:opacity-40">${s.is_active ? "Nonaktifkan" : "Aktifkan"}</button>
-                    <button data-action="set-del-sender" data-id="${esc(s.id)}" ${st.busy ? "disabled" : ""} class="min-h-9 rounded-lg px-3 text-xs text-rose-300 hover:bg-rose-950/40 disabled:opacity-40">Hapus</button>
-                  </span>
-                </li>`).join("")}
-            </ul>
-            <form data-form="set-add-sender" class="mt-4 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
-              <input name="phone" inputmode="tel" required value="${esc(st.phone)}" placeholder="0812xxxxxxx atau 62812…" class="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
-              <input name="label" value="${esc(st.label)}" placeholder="Nama (mis. Bu Rina)" class="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
-              <button ${st.busy ? "disabled" : ""} class="min-h-11 rounded-xl border border-slate-700 px-4 text-sm hover:bg-slate-800 disabled:opacity-40">Tambah</button>
-            </form>
-          </section>` : ""}
 
         <section class="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
           <h2 class="font-bold">Metode pembayaran</h2>
           <ul class="mt-3 divide-y divide-slate-800 text-sm">
-            ${st.methods.map(pm => `
-              <li class="flex items-center justify-between py-2">
-                <span>${esc(pm.display_name)}</span>
-                <span class="flex gap-2">
-                  ${pm.requires_confirmation ? badgeHtml("Perlu konfirmasi", "amber") : ""}
-                  ${badgeHtml(pm.is_active ? "Aktif" : "Nonaktif", pm.is_active ? "emerald" : "slate")}
-                </span>
-              </li>`).join("")}
+            ${st.methods.map(pm => `<li class="flex items-center justify-between py-2"><span>${esc(pm.display_name)}</span><span class="flex gap-2">${pm.requires_confirmation ? badgeHtml("Perlu konfirmasi", "amber") : ""}${badgeHtml(pm.is_active ? "Aktif" : "Nonaktif", pm.is_active ? "emerald" : "slate")}</span></li>`).join("")}
           </ul>
         </section>
 
@@ -1090,10 +904,7 @@
             <form data-form="set-new-biz" class="mt-4 grid gap-2 sm:grid-cols-[1fr_auto_auto]">
               <input name="name" required minlength="2" placeholder="Nama bisnis baru" class="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
               <select name="type" class="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm">
-                <option value="cloud_kitchen">Cloud kitchen / F&B</option>
-                <option value="retail">Toko / retail</option>
-                <option value="distributor">Distributor</option>
-                <option value="general">Lainnya</option>
+                <option value="cloud_kitchen">Cloud kitchen / F&B</option><option value="retail">Toko / retail</option><option value="distributor">Distributor</option><option value="general">Lainnya</option>
               </select>
               <button ${st.busy ? "disabled" : ""} class="min-h-11 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 disabled:opacity-40">Buat</button>
             </form>` : ""}
@@ -1102,24 +913,20 @@
   }
 
   /* ───────────────────────── MODALS ───────────────────────── */
-  function modalWrap(innerHtml, closeAction = "close-modal") {
-    return `
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-        <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
-          ${innerHtml}
-        </div>
-      </div>`;
+  function modalWrap(innerHtml) {
+    return `<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">${innerHtml}</div>
+    </div>`;
   }
 
   function renderModal() {
     const root = document.getElementById("modal-root");
+
     // 1. POS modals
     if (state.route === "pos" && state.pos.modal) {
       const pos = state.pos;
       if (pos.modal === "cart") {
-        root.innerHTML = modalWrap(`
-          <div class="mb-2 flex justify-end"><button data-action="close-modal" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800">✕</button></div>
-          ${renderCartPanelHtml()}`);
+        root.innerHTML = modalWrap(`<div class="mb-2 flex justify-end"><button data-action="close-modal" class="rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800">✕</button></div>${renderCartPanelHtml()}`);
         return;
       }
       if (pos.modal === "shift") {
@@ -1163,10 +970,8 @@
           <p class="mt-1 text-sm text-slate-400">Total yang harus dibayar</p>
           <p class="my-2 text-3xl font-bold tabular-nums text-cyan-300">${esc(money(total))}</p>
           <div class="grid grid-cols-3 gap-2">
-            ${availableMethods.map(m => `
-              <button data-action="pos-method" data-code="${esc(m.code)}" class="min-h-12 rounded-xl border px-2 text-sm ${pos.methodCode === m.code ? "border-cyan-400 bg-cyan-950 font-semibold text-cyan-200" : "border-slate-700"}">${esc(m.display_name)}</button>`).join("")}
+            ${availableMethods.map(m => `<button data-action="pos-method" data-code="${esc(m.code)}" class="min-h-12 rounded-xl border px-2 text-sm ${pos.methodCode === m.code ? "border-cyan-400 bg-cyan-950 font-semibold text-cyan-200" : "border-slate-700"}">${esc(m.display_name)}</button>`).join("")}
           </div>
-          ${!pos.shift ? `<p class="mt-2 text-xs text-slate-400">Metode tunai disembunyikan karena tidak ada shift kasir terbuka.</p>` : ""}
           ${isCash ? `
             <label class="mt-4 block text-xs text-slate-400">Uang diterima (Rp)</label>
             <input data-pos-input="tendered" inputmode="numeric" value="${esc(pos.tendered)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-lg" />
@@ -1189,7 +994,7 @@
         root.innerHTML = modalWrap(`
           <div class="rounded-xl bg-white p-5 text-slate-900">${bodyHtml}</div>
           <div class="mt-4 flex gap-2">
-            <button data-action="close-modal" class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Transaksi baru</button>
+            <button data-action="close-modal" class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Tutup</button>
             <button data-action="pos-print" class="min-h-11 flex-1 rounded-xl bg-cyan-400 font-bold text-slate-950">Cetak struk</button>
           </div>`);
         return;
@@ -1200,6 +1005,50 @@
     if (state.route === "orders" && state.ord.dialog) {
       const d = state.ord.dialog;
       const ord = state.ord;
+      if (d.kind === "receipt" && d.receipt) {
+        const bodyHtml = renderReceiptBodyHtml(d.receipt);
+        document.getElementById("receipt-print-root").innerHTML = bodyHtml;
+        root.innerHTML = modalWrap(`
+          <div class="rounded-xl bg-white p-5 text-slate-900">${bodyHtml}</div>
+          <div class="mt-4 flex gap-2">
+            <button data-action="close-modal" class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Tutup</button>
+            <button data-action="ord-print" class="min-h-11 flex-1 rounded-xl bg-cyan-400 font-bold text-slate-950">Cetak struk</button>
+          </div>`);
+        return;
+      }
+      if (d.kind === "settle") {
+        const m = ord.methods.find(x => x.code === ord.settleCode) || ord.methods[0];
+        if (m && ord.settleCode !== m.code) ord.settleCode = m.code;
+        const isCash = m?.method_type === "cash";
+        const received = Number(ord.settleTendered) || 0;
+        const change = Math.max(0, received - d.order.total);
+        root.innerHTML = modalWrap(`
+          <h2 class="text-xl font-bold">Lunasi Pesanan</h2>
+          <p class="mt-1 text-sm text-slate-400">${esc(shortNo(d.order.order_number))} · ${esc(d.order.customer_name || "Tanpa nama")}</p>
+          <p class="my-2 text-3xl font-bold tabular-nums text-cyan-300">${esc(money(d.order.total))}</p>
+          <div class="grid grid-cols-3 gap-2">
+            ${ord.methods.map(x => `<button data-action="ord-settle-method" data-code="${esc(x.code)}" class="min-h-11 rounded-xl border px-2 text-xs ${ord.settleCode === x.code ? "border-cyan-400 bg-cyan-950 font-semibold text-cyan-200" : "border-slate-700"}">${esc(x.display_name)}</button>`).join("")}
+          </div>
+          ${isCash ? `
+            ${!ord.openShiftId ? `<p class="mt-3 rounded-lg bg-amber-950/40 p-2.5 text-xs text-amber-200">Belum ada shift kasir terbuka. Buka shift dulu di menu Kasir untuk menerima tunai.</p>` : ""}
+            <label class="mt-3 block text-xs text-slate-400">Uang diterima (Rp)</label>
+            <input data-ord-input="settleTendered" inputmode="numeric" value="${esc(ord.settleTendered)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-lg" />
+            <div class="mt-2 flex flex-wrap gap-2">
+              <button data-action="ord-quick-cash" data-val="${d.order.total}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs">Uang pas</button>
+              ${QUICK_CASH.filter(q => q >= d.order.total).map(q => `<button data-action="ord-quick-cash" data-val="${q}" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs">${num(q)}</button>`).join("")}
+            </div>
+            <p class="mt-3 flex justify-between text-sm"><span class="text-slate-400">Kembalian</span><b class="tabular-nums">${esc(money(change))}</b></p>
+          ` : `
+            <label class="mt-3 block text-xs text-slate-400">Referensi / bukti transfer (opsional)</label>
+            <input data-ord-input="ref" value="${esc(ord.ref)}" placeholder="mis. 4 digit akhir / ID transaksi" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
+          `}
+          <div class="mt-3">${errorHtml(ord.dialogError)}</div>
+          <div class="mt-5 flex gap-2">
+            <button data-action="close-modal" ${ord.dialogBusy ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Batal</button>
+            <button data-action="ord-submit-dialog" ${ord.dialogBusy || !m || (isCash && (!ord.openShiftId || received < d.order.total)) ? "disabled" : ""} class="min-h-11 flex-1 rounded-xl bg-emerald-400 font-bold text-slate-950 disabled:opacity-40">${ord.dialogBusy ? "Memproses…" : "Tandai Lunas"}</button>
+          </div>`);
+        return;
+      }
       root.innerHTML = modalWrap(d.kind === "confirm" ? `
         <h2 class="text-xl font-bold">Konfirmasi pembayaran</h2>
         <p class="mt-1 text-sm text-slate-400">${esc(shortNo(d.order.order_number))} · ${esc(money(d.pay.amount))} via ${esc((d.order.payment_method || "").toUpperCase())}</p>
@@ -1226,9 +1075,7 @@
 
     // 3. Products modals
     if (state.route === "products" && state.prod.form) {
-      const f = state.prod.form;
-      const pr = state.prod;
-      const isEdit = !!f.id;
+      const f = state.prod.form; const pr = state.prod; const isEdit = !!f.id;
       const valid = f.name.trim().length > 0 && f.price !== "" && Number(f.price) >= 0;
       root.innerHTML = modalWrap(`
         <form data-form="prod-save" class="space-y-3">
@@ -1252,14 +1099,12 @@
             <div><label class="text-xs text-slate-400">HPP / modal (Rp)</label><input data-pf="cost" inputmode="numeric" value="${esc(f.cost)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>
           </div>
           <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-pf="track_stock" ${f.track_stock ? "checked" : ""} /> Lacak stok</label>
-          ${f.track_stock ? `
-            <div class="grid grid-cols-2 gap-3">
-              ${isEdit
-                ? `<div class="rounded-xl bg-slate-950 p-2.5 text-xs text-slate-400">Stok saat ini: <b class="text-slate-200">${num(f.stock_qty)}</b><br/>Ubah stok lewat tombol <b>Atur stok</b> agar tercatat di mutasi.</div>`
-                : `<div><label class="text-xs text-slate-400">Stok awal</label><input data-pf="stock_qty" inputmode="decimal" value="${esc(f.stock_qty)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>`}
-              <div><label class="text-xs text-slate-400">Peringatan stok rendah</label><input data-pf="low" inputmode="decimal" value="${esc(f.low)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>
-            </div>` : ""}
-          <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-pf="is_active" ${f.is_active ? "checked" : ""} /> Aktif (tampil di kasir)</label>
+          ${f.track_stock ? `<div class="grid grid-cols-2 gap-3">
+            ${isEdit ? `<div class="rounded-xl bg-slate-950 p-2.5 text-xs text-slate-400">Stok saat ini: <b class="text-slate-200">${num(f.stock_qty)}</b><br/>Ubah stok lewat tombol <b>Atur stok</b>.</div>`
+              : `<div><label class="text-xs text-slate-400">Stok awal</label><input data-pf="stock_qty" inputmode="decimal" value="${esc(f.stock_qty)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>`}
+            <div><label class="text-xs text-slate-400">Peringatan stok rendah</label><input data-pf="low" inputmode="decimal" value="${esc(f.low)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>
+          </div>` : ""}
+          <label class="flex items-center gap-2 text-sm"><input type="checkbox" data-pf="is_active" ${f.is_active ? "checked" : ""} /> Aktif (tampil di kasir & menu WA)</label>
           ${errorHtml(pr.modalError)}
           <div class="flex gap-2 pt-2">
             <button type="button" data-action="close-modal" class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Batal</button>
@@ -1270,20 +1115,13 @@
     }
 
     if (state.route === "products" && state.prod.stockDialog) {
-      const p = state.prod.stockDialog;
-      const pr = state.prod;
+      const p = state.prod.stockDialog; const pr = state.prod;
       root.innerHTML = modalWrap(`
         <form data-form="prod-stock-save" class="space-y-3">
           <h2 class="text-xl font-bold">Penyesuaian Stok</h2>
           <p class="text-sm text-slate-400">${esc(p.name)} · Stok tercatat: <b class="text-slate-200">${num(p.stock_qty)}</b></p>
-          <div>
-            <label class="text-xs text-slate-400">Stok baru (aktual)</label>
-            <input data-prod-input="stockVal" required inputmode="decimal" value="${esc(pr.stockVal)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
-          </div>
-          <div>
-            <label class="text-xs text-slate-400">Catatan penyesuaian (opsional)</label>
-            <input data-prod-input="stockNote" value="${esc(pr.stockNote)}" placeholder="mis. Restock pagi / stok opname" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" />
-          </div>
+          <div><label class="text-xs text-slate-400">Stok baru (aktual)</label><input data-prod-input="stockVal" required inputmode="decimal" value="${esc(pr.stockVal)}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>
+          <div><label class="text-xs text-slate-400">Catatan penyesuaian (opsional)</label><input data-prod-input="stockNote" value="${esc(pr.stockNote)}" placeholder="mis. Restock pagi / stok opname" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" /></div>
           ${errorHtml(pr.modalError)}
           <div class="flex gap-2 pt-2">
             <button type="button" data-action="close-modal" class="min-h-11 flex-1 rounded-xl border border-slate-700 text-sm">Batal</button>
@@ -1310,86 +1148,55 @@
 
   function render() {
     const app = document.getElementById("app");
-    if (state.boot === "loading") {
-      app.innerHTML = `<div class="grid min-h-screen place-items-center text-sm text-slate-400">Memuat Carlo Commerce…</div>`;
-      return;
-    }
+    if (state.boot === "loading") { app.innerHTML = `<div class="grid min-h-screen place-items-center text-sm text-slate-400">Memuat Carlo Commerce…</div>`; return; }
     if (state.boot === "error") {
-      app.innerHTML = `
-        <div class="grid min-h-screen place-items-center p-6">
-          <div class="max-w-md rounded-2xl border border-rose-800/60 bg-rose-950/30 p-5 text-sm text-rose-200">
-            <p class="font-semibold">Tidak dapat memuat akun</p>
-            <p class="mt-1">${esc(state.bootError)}</p>
-            <button data-action="retry-boot" class="mt-3 rounded-lg border border-rose-700 px-3 py-2">Coba lagi</button>
-          </div>
-        </div>`;
+      app.innerHTML = `<div class="grid min-h-screen place-items-center p-6"><div class="max-w-md rounded-2xl border border-rose-800/60 bg-rose-950/30 p-5 text-sm text-rose-200"><p class="font-semibold">Tidak dapat memuat akun</p><p class="mt-1">${esc(state.bootError)}</p><button data-action="retry-boot" class="mt-3 rounded-lg border border-rose-700 px-3 py-2">Coba lagi</button></div></div>`;
       return;
     }
     if (state.boot === "auth") {
       const isSignUp = state.authMode === "signup";
-      app.innerHTML = `
-        <main class="grid min-h-screen place-items-center p-4">
-          <form data-form="auth" class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
-            <p class="text-xs font-semibold tracking-[.25em] text-cyan-400">CARLO COMMERCE</p>
-            <h1 class="mt-2 text-2xl font-bold">${isSignUp ? "Daftar akun baru" : "Masuk ke kasir"}</h1>
-            <p class="mt-1 text-sm text-slate-400">${isSignUp ? "Buat akun untuk membuat bisnis atau bergabung dengan tim." : "Masuk dengan email dan kata sandi Anda."}</p>
-            <label class="mt-5 block text-sm text-slate-300">Email</label>
-            <input name="email" type="email" required autocomplete="email" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="nama@email.com" />
-            <label class="mt-4 block text-sm text-slate-300">Kata sandi</label>
-            <input name="password" type="password" required minlength="6" autocomplete="${isSignUp ? "new-password" : "current-password"}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="Minimal 6 karakter" />
-            ${state.authError ? `<p class="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-200">${esc(state.authError)}</p>` : ""}
-            ${state.authMsg ? `<p class="mt-3 rounded-lg bg-emerald-950/50 p-3 text-sm text-emerald-200">${esc(state.authMsg)}</p>` : ""}
-            <button ${state.authBusy ? "disabled" : ""} class="mt-5 min-h-12 w-full rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-50">${state.authBusy ? "Memproses…" : isSignUp ? "Daftar" : "Masuk"}</button>
-            <button type="button" data-action="toggle-auth-mode" class="mt-3 w-full py-2 text-center text-xs text-cyan-400 hover:underline">
-              ${isSignUp ? "Sudah punya akun? Masuk di sini" : "Belum punya akun? Daftar sekarang"}
-            </button>
-          </form>
-        </main>`;
+      app.innerHTML = `<main class="grid min-h-screen place-items-center p-4"><form data-form="auth" class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
+        <p class="text-xs font-semibold tracking-[.25em] text-cyan-400">CARLO COMMERCE</p>
+        <h1 class="mt-2 text-2xl font-bold">${isSignUp ? "Daftar akun baru" : "Masuk ke kasir"}</h1>
+        <p class="mt-1 text-sm text-slate-400">${isSignUp ? "Buat akun untuk membuat bisnis atau bergabung dengan tim." : "Masuk dengan email dan kata sandi Anda."}</p>
+        <label class="mt-5 block text-sm text-slate-300">Email</label>
+        <input name="email" type="email" required autocomplete="email" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="nama@email.com" />
+        <label class="mt-4 block text-sm text-slate-300">Kata sandi</label>
+        <input name="password" type="password" required minlength="6" autocomplete="${isSignUp ? "new-password" : "current-password"}" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="Minimal 6 karakter" />
+        ${state.authError ? `<p class="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-200">${esc(state.authError)}</p>` : ""}
+        ${state.authMsg ? `<p class="mt-3 rounded-lg bg-emerald-950/50 p-3 text-sm text-emerald-200">${esc(state.authMsg)}</p>` : ""}
+        <button ${state.authBusy ? "disabled" : ""} class="mt-5 min-h-12 w-full rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-50">${state.authBusy ? "Memproses…" : isSignUp ? "Daftar" : "Masuk"}</button>
+        <button type="button" data-action="toggle-auth-mode" class="mt-3 w-full py-2 text-center text-xs text-cyan-400 hover:underline">${isSignUp ? "Sudah punya akun? Masuk di sini" : "Belum punya akun? Daftar sekarang"}</button>
+      </form></main>`;
       return;
     }
     if (state.boot === "onboarding") {
-      app.innerHTML = `
-        <main class="grid min-h-screen place-items-center p-4">
-          <form data-form="onboarding" class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
-            <p class="text-xs font-semibold tracking-[.25em] text-cyan-400">CARLO COMMERCE</p>
-            <h1 class="mt-2 text-2xl font-bold">Buat bisnis pertama Anda</h1>
-            <p class="mt-1 text-sm text-slate-400">Masuk sebagai ${esc(state.user.email)}. Anda akan menjadi owner bisnis ini.</p>
-            <label class="mt-5 block text-sm text-slate-300">Nama bisnis</label>
-            <input name="name" required minlength="2" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="mis. Chiclin Kitchen" />
-            <label class="mt-4 block text-sm text-slate-300">Jenis usaha</label>
-            <select name="type" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm">
-              <option value="cloud_kitchen">Cloud kitchen / F&B</option>
-              <option value="retail">Toko / retail</option>
-              <option value="distributor">Distributor</option>
-              <option value="general">Lainnya</option>
-            </select>
-            ${state.authError ? `<p class="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-200">${esc(state.authError)}</p>` : ""}
-            <button ${state.authBusy ? "disabled" : ""} class="mt-5 min-h-12 w-full rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-50">${state.authBusy ? "Membuat…" : "Buat bisnis"}</button>
-            <button type="button" data-action="signout" class="mt-3 w-full py-2 text-xs text-slate-400 hover:underline">Keluar (${esc(state.user.email)})</button>
-          </form>
-        </main>`;
+      app.innerHTML = `<main class="grid min-h-screen place-items-center p-4"><form data-form="onboarding" class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-6">
+        <p class="text-xs font-semibold tracking-[.25em] text-cyan-400">CARLO COMMERCE</p>
+        <h1 class="mt-2 text-2xl font-bold">Buat bisnis pertama Anda</h1>
+        <p class="mt-1 text-sm text-slate-400">Masuk sebagai ${esc(state.user.email)}. Anda akan menjadi owner bisnis ini.</p>
+        <label class="mt-5 block text-sm text-slate-300">Nama bisnis</label>
+        <input name="name" required minlength="2" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm" placeholder="mis. Ayu Kitchen" />
+        <label class="mt-4 block text-sm text-slate-300">Jenis usaha</label>
+        <select name="type" class="mt-1 min-h-11 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-sm">
+          <option value="cloud_kitchen">Cloud kitchen / F&B</option><option value="retail">Toko / retail</option><option value="distributor">Distributor</option><option value="general">Lainnya</option>
+        </select>
+        ${state.authError ? `<p class="mt-3 rounded-lg bg-rose-950/50 p-3 text-sm text-rose-200">${esc(state.authError)}</p>` : ""}
+        <button ${state.authBusy ? "disabled" : ""} class="mt-5 min-h-12 w-full rounded-xl bg-cyan-400 font-bold text-slate-950 disabled:opacity-50">${state.authBusy ? "Membuat…" : "Buat bisnis"}</button>
+        <button type="button" data-action="signout" class="mt-3 w-full py-2 text-xs text-slate-400 hover:underline">Keluar (${esc(state.user.email)})</button>
+      </form></main>`;
       return;
     }
 
-    // Ready Shell
     const m = activeMembership();
-    const NAV = [
-      ["overview", "Overview"],
-      ["pos", "Kasir"],
-      ["kds", "Dapur"],
-      ["orders", "Pesanan"],
-      ["products", "Produk"],
-      ["settings", "Pengaturan"]
-    ];
+    const NAV = [["overview", "Overview"], ["pos", "Kasir"], ["kds", "Dapur"], ["orders", "Pesanan"], ["products", "Produk"], ["settings", "Pengaturan"]];
     app.innerHTML = `
       <header class="sticky top-0 z-40 border-b border-slate-800 bg-slate-950/90 backdrop-blur">
         <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
           <div class="flex items-center gap-3">
             <a href="#overview" class="text-sm font-black tracking-[.18em] text-cyan-400">CARLO</a>
             ${state.memberships.length > 1
-              ? `<select data-action="switch-tenant" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200">
-                  ${state.memberships.map(x => `<option value="${esc(x.tenant_id)}" ${x.tenant_id === m.tenant_id ? "selected" : ""}>${esc(x.tenant.name)}</option>`).join("")}
-                </select>`
+              ? `<select data-action="switch-tenant" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200">${state.memberships.map(x => `<option value="${esc(x.tenant_id)}" ${x.tenant_id === m.tenant_id ? "selected" : ""}>${esc(x.tenant.name)}</option>`).join("")}</select>`
               : `<span class="text-sm font-semibold text-slate-200">${esc(m.tenant.name)}</span>`}
             ${badgeHtml(ROLE_LABEL[m.role] || m.role, "slate")}
           </div>
@@ -1403,8 +1210,7 @@
         </div>
       </header>
       <main id="page-content" class="mx-auto max-w-7xl p-4"></main>`;
-    renderPage();
-    renderModal();
+    renderPage(); renderModal();
   }
 
   /* ───────────────────────── EVENT DELEGATION ───────────────────────── */
@@ -1418,7 +1224,6 @@
     if (act === "signout") { clearPageSubscriptions(); await sb.auth.signOut(); state.boot = "auth"; state.user = null; render(); return; }
     if (act === "close-modal") { closeAllModals(); return; }
 
-    // Overview
     if (act === "ov-clear-err") { state.ov.error = ""; renderPage(); return; }
 
     // POS
@@ -1427,8 +1232,7 @@
     if (act === "pos-channel") { state.pos.channel = btn.dataset.val; renderPage(); return; }
     if (act === "pos-type") { state.pos.orderType = btn.dataset.val; renderPage(); renderModal(); return; }
     if (act === "pos-add") {
-      const p = state.pos.products.find(x => x.id === btn.dataset.id);
-      if (!p) return;
+      const p = state.pos.products.find(x => x.id === btn.dataset.id); if (!p) return;
       const f = state.pos.cart.find(l => l.product.id === p.id);
       if (f) { if (posStockLeft(p, f.qty) >= 1) f.qty += 1; }
       else if (posStockLeft(p, 0) >= 1) state.pos.cart.push({ product: p, qty: 1, note: "" });
@@ -1436,19 +1240,13 @@
     }
     if (act === "pos-qty") {
       const id = btn.dataset.id; const d = Number(btn.dataset.delta);
-      state.pos.cart = state.pos.cart.flatMap(l => {
-        if (l.product.id !== id) return [l];
-        const q = l.qty + d;
-        if (q <= 0) return [];
-        return [{ ...l, qty: posStockLeft(l.product, 0) < q ? l.qty : q }];
-      });
+      state.pos.cart = state.pos.cart.flatMap(l => l.product.id !== id ? [l] : (l.qty + d <= 0 ? [] : [{ ...l, qty: posStockLeft(l.product, 0) < l.qty + d ? l.qty : l.qty + d }]));
       renderPage(); renderModal(); return;
     }
     if (act === "pos-disc-mode") { state.pos.discMode = state.pos.discMode === "rp" ? "pct" : "rp"; renderPage(); renderModal(); return; }
     if (act === "pos-clear-cart") {
       if (state.pos.cart.length && !confirm("Kosongkan keranjang?")) return;
-      state.pos.cart = []; state.pos.discVal = ""; state.pos.customer = ""; state.pos.phone = ""; state.pos.address = "";
-      state.pos.clientRef = uuid(); // Fix: reset idempotency key saat keranjang dikosongkan
+      state.pos.cart = []; state.pos.discVal = ""; state.pos.customer = ""; state.pos.phone = ""; state.pos.address = ""; state.pos.clientRef = uuid();
       renderPage(); renderModal(); return;
     }
     if (act === "pos-open-cart") { state.pos.modal = "cart"; renderModal(); return; }
@@ -1457,18 +1255,14 @@
       state.pos.modalError = "";
       const avail = state.pos.shift ? state.pos.methods : state.pos.methods.filter(m => m.method_type !== "cash");
       state.pos.methodCode = (avail.find(m => m.method_type === "cash") || avail[0])?.code || "";
-      state.pos.tendered = "";
-      state.pos.modal = "checkout";
-      renderModal(); return;
+      state.pos.tendered = ""; state.pos.modal = "checkout"; renderModal(); return;
     }
     if (act === "pos-method") { state.pos.methodCode = btn.dataset.code; renderModal(); return; }
     if (act === "pos-quick-cash") { state.pos.tendered = btn.dataset.val; renderModal(); return; }
     if (act === "pos-do-open-shift") {
       state.pos.busy = true; state.pos.modalError = ""; renderModal();
-      try {
-        await rpc("open_shift", { p_tenant: tenantId(), p_register: null, p_opening_cash: Number(state.pos.openingCash) || 0 });
-        state.pos.modal = null; await loadPos();
-      } catch (err) { state.pos.modalError = err.message; }
+      try { await rpc("open_shift", { p_tenant: tenantId(), p_register: null, p_opening_cash: Number(state.pos.openingCash) || 0 }); state.pos.modal = null; await loadPos(); }
+      catch (err) { state.pos.modalError = err.message; }
       state.pos.busy = false; renderModal(); return;
     }
     if (act === "pos-do-close-shift") {
@@ -1484,10 +1278,8 @@
     if (act === "pos-cash-move") {
       if (!state.pos.shift) return;
       state.pos.busy = true; state.pos.modalError = ""; renderModal();
-      try {
-        await rpc("record_cash_movement", { p_shift: state.pos.shift.id, p_type: btn.dataset.type, p_amount: Number(state.pos.moveAmount), p_description: state.pos.moveNote });
-        state.pos.moveAmount = ""; state.pos.moveNote = ""; await loadPos();
-      } catch (err) { state.pos.modalError = err.message; }
+      try { await rpc("record_cash_movement", { p_shift: state.pos.shift.id, p_type: btn.dataset.type, p_amount: Number(state.pos.moveAmount), p_description: state.pos.moveNote }); state.pos.moveAmount = ""; state.pos.moveNote = ""; await loadPos(); }
+      catch (err) { state.pos.modalError = err.message; }
       state.pos.busy = false; renderModal(); return;
     }
     if (act === "pos-submit-order") {
@@ -1511,10 +1303,8 @@
           lines, subtotal: Number(r.subtotal), discount: Number(r.discount), total: Number(r.total), method: method.display_name,
           paid: isCash ? Number(r.amount_tendered ?? pos.tendered) : 0, change: Number(r.change ?? 0), pending: r.payment_status !== "paid"
         };
-        pos.cart = []; pos.discVal = ""; pos.customer = ""; pos.phone = ""; pos.address = "";
-        pos.clientRef = uuid();
-        pos.modal = "receipt";
-        loadPos();
+        pos.cart = []; pos.discVal = ""; pos.customer = ""; pos.phone = ""; pos.address = ""; pos.clientRef = uuid();
+        pos.modal = "receipt"; loadPos();
       } catch (err) { pos.modalError = err.message; }
       pos.busy = false; renderPage(); renderModal(); return;
     }
@@ -1528,15 +1318,12 @@
     if (act === "kds-filter") { state.kds.filter = btn.dataset.val; renderPage(); return; }
     if (act === "kds-sound") {
       if (!state.kds.audioCtx) state.kds.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      state.kds.audioCtx.resume?.();
-      state.kds.sound = !state.kds.sound;
-      if (state.kds.sound) setTimeout(kdsBeep, 50);
-      renderPage(); return;
+      state.kds.audioCtx.resume?.(); state.kds.sound = !state.kds.sound;
+      if (state.kds.sound) setTimeout(kdsBeep, 50); renderPage(); return;
     }
     if (act === "kds-fullscreen") {
       if (document.fullscreenElement) document.exitFullscreen?.();
-      else document.documentElement.requestFullscreen?.().catch(() => {});
-      return;
+      else document.documentElement.requestFullscreen?.().catch(() => {}); return;
     }
     if (act === "kds-move") {
       state.kds.pending = btn.dataset.id; state.kds.error = ""; renderPage();
@@ -1555,20 +1342,57 @@
       state.ord.ref = ""; state.ord.dialogError = ""; state.ord.dialog = { kind: "confirm", order: o, pay: p };
       renderModal(); return;
     }
+    if (act === "ord-open-settle") {
+      const o = state.ord.orders.find(x => x.id === btn.dataset.oid); if (!o) return;
+      state.ord.ref = ""; state.ord.settleTendered = String(o.total); state.ord.dialogError = "";
+      state.ord.settleCode = (state.ord.methods.find(m => m.code === o.payment_method) || state.ord.methods.find(m => m.method_type === "cash") || state.ord.methods[0])?.code || "cash";
+      state.ord.dialog = { kind: "settle", order: o };
+      renderModal(); return;
+    }
+    if (act === "ord-settle-method") { state.ord.settleCode = btn.dataset.code; renderModal(); return; }
+    if (act === "ord-quick-cash") { state.ord.settleTendered = btn.dataset.val; renderModal(); return; }
     if (act === "ord-open-refund") {
-      const o = state.ord.orders.find(x => x.id === btn.dataset.oid);
-      if (!o) return;
+      const o = state.ord.orders.find(x => x.id === btn.dataset.oid); if (!o) return;
       state.ord.amount = String(btn.dataset.max); state.ord.reason = ""; state.ord.dialogError = "";
       state.ord.dialog = { kind: "refund", order: o, max: Number(btn.dataset.max) };
       renderModal(); return;
+    }
+    if (act === "ord-print") {
+      const rc = state.ord.dialog?.receipt;
+      if (rc?.receiptId) rpc("mark_receipt_printed", { p_receipt: rc.receiptId }).catch(() => {});
+      window.print(); return;
     }
     if (act === "ord-submit-dialog") {
       const d = state.ord.dialog; if (!d) return;
       state.ord.dialogBusy = true; state.ord.dialogError = ""; renderModal();
       try {
-        if (d.kind === "confirm") await rpc("confirm_payment", { p_payment: d.pay.id, p_reference: state.ord.ref });
-        else await rpc("request_refund", { p_order: d.order.id, p_amount: Number(state.ord.amount), p_reason: state.ord.reason });
-        state.ord.dialog = null; await loadOrders();
+        if (d.kind === "confirm") {
+          await rpc("confirm_payment", { p_payment: d.pay.id, p_reference: state.ord.ref });
+          state.ord.dialog = null; await loadOrders();
+        } else if (d.kind === "settle") {
+          const m = state.ord.methods.find(x => x.code === state.ord.settleCode);
+          const isCash = m?.method_type === "cash";
+          const r = await rpc("settle_order_payment", {
+            p_order: d.order.id,
+            p_payment_method_code: m.code,
+            p_shift: isCash ? state.ord.openShiftId : null,
+            p_amount_tendered: isCash ? (Number(state.ord.settleTendered) || 0) : null,
+            p_reference: isCash ? null : (state.ord.ref || null)
+          });
+          const lines = state.ord.items.filter(i => i.order_id === d.order.id).map(i => ({ name: i.product_name, qty: i.quantity, price: i.unit_price, note: i.note || "" }));
+          state.ord.dialog = {
+            kind: "receipt",
+            receipt: {
+              orderNumber: r.order_number, receiptNumber: r.receipt_number, receiptId: r.receipt_id, at: new Date().toISOString(), cashier: state.user.email,
+              lines, subtotal: Number(r.subtotal), discount: Number(r.discount), total: Number(r.total), method: m.display_name,
+              paid: isCash ? Number(r.amount_tendered ?? state.ord.settleTendered) : 0, change: Number(r.change ?? 0), pending: false
+            }
+          };
+          await loadOrders();
+        } else {
+          await rpc("request_refund", { p_order: d.order.id, p_amount: Number(state.ord.amount), p_reason: state.ord.reason });
+          state.ord.dialog = null; await loadOrders();
+        }
       } catch (err) { state.ord.dialogError = err.message; }
       state.ord.dialogBusy = false; renderModal(); return;
     }
@@ -1616,11 +1440,7 @@
     if (act === "prod-edit") {
       const p = state.prod.rows.find(x => x.id === btn.dataset.id); if (!p) return;
       state.prod.modalError = ""; state.prod.newCat = "";
-      state.prod.form = {
-        id: p.id, name: p.name, sku: p.sku || "", category_id: p.category_id || "", price: String(p.price),
-        cost: p.cost == null ? "" : String(p.cost), track_stock: p.track_stock, stock_qty: String(p.stock_qty),
-        low: p.low_stock_threshold == null ? "" : String(p.low_stock_threshold), is_active: p.is_active
-      };
+      state.prod.form = { id: p.id, name: p.name, sku: p.sku || "", category_id: p.category_id || "", price: String(p.price), cost: p.cost == null ? "" : String(p.cost), track_stock: p.track_stock, stock_qty: String(p.stock_qty), low: p.low_stock_threshold == null ? "" : String(p.low_stock_threshold), is_active: p.is_active };
       renderModal(); return;
     }
     if (act === "prod-stock") {
@@ -1631,42 +1451,30 @@
     if (act === "prod-toggle") {
       const p = state.prod.rows.find(x => x.id === btn.dataset.id); if (!p) return;
       const { error } = await sb.from("products").update({ is_active: !p.is_active }).eq("id", p.id).eq("tenant_id", tenantId());
-      if (error) { state.prod.error = error.message; renderPage(); } else loadProducts();
-      return;
+      if (error) { state.prod.error = error.message; renderPage(); } else loadProducts(); return;
     }
     if (act === "prod-add-cat") {
       const name = state.prod.newCat.trim(); if (!name) return;
       state.prod.modalError = "";
       const { data, error } = await sb.from("categories").insert({ tenant_id: tenantId(), name }).select("id").single();
       if (error) { state.prod.modalError = error.message; renderModal(); return; }
-      state.prod.newCat = "";
-      if (state.prod.form && data) state.prod.form.category_id = data.id;
+      state.prod.newCat = ""; if (state.prod.form && data) state.prod.form.category_id = data.id;
       await loadProducts(); return;
     }
 
     // Settings
     if (act === "set-clear-err") { state.set.error = ""; renderPage(); return; }
     if (act === "set-toggle-newbiz") { state.set.showNewBiz = !state.set.showNewBiz; renderPage(); return; }
+    if (act === "set-copy-tid") {
+      try { await navigator.clipboard.writeText(tenantId()); state.set.ok = "ID Bisnis disalin ke clipboard"; }
+      catch (_) { state.set.ok = "Salin manual ID: " + tenantId(); }
+      renderPage(); return;
+    }
     if (act === "set-del-member") {
       if (!confirm("Hapus anggota ini dari tim?")) return;
       state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
       try { await rpc("remove_member", { p_tenant: tenantId(), p_membership_id: btn.dataset.id }); state.set.ok = "Anggota dihapus"; await loadSettings(); }
       catch (err) { state.set.error = err.message; }
-      state.set.busy = false; renderPage(); return;
-    }
-    if (act === "set-patch-sender") {
-      const s = state.set.senders.find(x => x.id === btn.dataset.id); if (!s) return;
-      state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
-      const { error } = await sb.from("whatsapp_senders").update({ is_active: !s.is_active }).eq("id", s.id);
-      if (error) state.set.error = error.message; else { state.set.ok = "Diperbarui"; await loadSettings(); }
-      state.set.busy = false; renderPage(); return;
-    }
-    if (act === "set-del-sender") {
-      const s = state.set.senders.find(x => x.id === btn.dataset.id); if (!s) return;
-      if (!confirm(`Hapus +${s.phone}?`)) return;
-      state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
-      const { error } = await sb.from("whatsapp_senders").delete().eq("id", s.id);
-      if (error) state.set.error = error.message; else { state.set.ok = "Nomor dihapus"; await loadSettings(); }
       state.set.busy = false; renderPage(); return;
     }
   });
@@ -1676,8 +1484,7 @@
     if (el.dataset.action === "switch-tenant") {
       state.activeId = el.value;
       try { localStorage.setItem(ACTIVE_TENANT_KEY, el.value); } catch (_) {}
-      state.pos.cart = []; state.pos.clientRef = uuid();
-      closeAllModals(); render(); mountRoute(); return;
+      state.pos.cart = []; state.pos.clientRef = uuid(); closeAllModals(); render(); mountRoute(); return;
     }
     if (el.dataset.action === "prod-show-inactive") { state.prod.showInactive = el.checked; renderPage(); return; }
     if (el.dataset.action === "set-toggle-neg") {
@@ -1691,7 +1498,7 @@
     if (el.dataset.pf && state.prod.form) {
       const k = el.dataset.pf;
       if (k === "track_stock" || k === "is_active") { state.prod.form[k] = el.checked; renderModal(); }
-      else if (k === "category_id") { state.prod.form[k] = el.value; }
+      else if (k === "category_id") state.prod.form[k] = el.value;
     }
   });
 
@@ -1703,38 +1510,25 @@
       const v = numericKeys.includes(k) ? sanitizeInt(el.value) : el.value;
       if (numericKeys.includes(k) && el.value !== v) el.value = v;
       state.pos[k] = v;
-      if (k === "search") {
-        // re-render grid tanpa menghilangkan fokus input search
-        const pos = el.selectionStart;
-        renderPage();
-        const inp = document.querySelector('[data-pos-input="search"]');
-        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      } else if (["tendered", "openingCash", "countedCash", "moveAmount"].includes(k)) {
-        const pos = el.selectionStart;
-        renderModal();
-        const inp = document.querySelector(`[data-pos-input="${k}"]`);
-        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      } else if (k === "discVal") {
-        const pos = el.selectionStart;
-        renderPage(); renderModal();
-        const inp = document.querySelector(`[data-pos-input="discVal"]`);
-        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      }
+      const pos = el.selectionStart;
+      if (k === "search") { renderPage(); const inp = document.querySelector('[data-pos-input="search"]'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); } }
+      else if (["tendered", "openingCash", "countedCash", "moveAmount"].includes(k)) { renderModal(); const inp = document.querySelector(`[data-pos-input="${k}"]`); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); } }
+      else if (k === "discVal") { renderPage(); renderModal(); const inp = document.querySelector(`[data-pos-input="discVal"]`); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); } }
       return;
     }
-    if (el.dataset.posNote) {
-      const l = state.pos.cart.find(x => x.product.id === el.dataset.posNote);
-      if (l) l.note = el.value;
-      return;
-    }
+    if (el.dataset.posNote) { const l = state.pos.cart.find(x => x.product.id === el.dataset.posNote); if (l) l.note = el.value; return; }
     if (el.dataset.ordInput) {
       const k = el.dataset.ordInput;
-      const v = k === "amount" ? sanitizeInt(el.value) : el.value;
-      if (k === "amount" && el.value !== v) el.value = v;
+      const isNum = k === "amount" || k === "settleTendered";
+      const v = isNum ? sanitizeInt(el.value) : el.value;
+      if (isNum && el.value !== v) el.value = v;
       state.ord[k] = v;
-      const submitBtn = document.querySelector('[data-action="ord-submit-dialog"]');
-      if (submitBtn && state.ord.dialog?.kind === "refund") {
-        submitBtn.disabled = state.ord.dialogBusy || !Number(state.ord.amount) || state.ord.reason.trim().length < 3;
+      if (k === "settleTendered") {
+        const pos = el.selectionStart; renderModal();
+        const inp = document.querySelector('[data-ord-input="settleTendered"]'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
+      } else {
+        const submitBtn = document.querySelector('[data-action="ord-submit-dialog"]');
+        if (submitBtn && state.ord.dialog?.kind === "refund") submitBtn.disabled = state.ord.dialogBusy || !Number(state.ord.amount) || state.ord.reason.trim().length < 3;
       }
       return;
     }
@@ -1743,15 +1537,8 @@
       const v = k === "stockVal" ? sanitizeDec(el.value) : el.value;
       if (k === "stockVal" && el.value !== v) el.value = v;
       state.prod[k] = v;
-      if (k === "q") {
-        const pos = el.selectionStart;
-        renderPage();
-        const inp = document.querySelector('[data-prod-input="q"]');
-        if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); }
-      } else if (k === "stockVal") {
-        const btn = document.querySelector('[data-form="prod-stock-save"] button:not([type="button"])');
-        if (btn) btn.disabled = state.prod.busy || state.prod.stockVal === "";
-      }
+      if (k === "q") { const pos = el.selectionStart; renderPage(); const inp = document.querySelector('[data-prod-input="q"]'); if (inp) { inp.focus(); inp.setSelectionRange(pos, pos); } }
+      else if (k === "stockVal") { const btn = document.querySelector('[data-form="prod-stock-save"] button:not([type="button"])'); if (btn) btn.disabled = state.prod.busy || state.prod.stockVal === ""; }
       return;
     }
     if (el.dataset.pf && state.prod.form) {
@@ -1762,37 +1549,25 @@
       if (el.value !== v) el.value = v;
       state.prod.form[k] = v;
       const btn = document.querySelector('[data-form="prod-save"] button:not([type="button"])');
-      if (btn) {
-        const f = state.prod.form;
-        btn.disabled = state.prod.busy || !(f.name.trim().length > 0 && f.price !== "" && Number(f.price) >= 0);
-      }
+      if (btn) { const f = state.prod.form; btn.disabled = state.prod.busy || !(f.name.trim().length > 0 && f.price !== "" && Number(f.price) >= 0); }
     }
   });
 
   document.addEventListener("submit", async e => {
-    const form = e.target.closest("[data-form]");
-    if (!form) return;
+    const form = e.target.closest("[data-form]"); if (!form) return;
     e.preventDefault();
-    const kind = form.dataset.form;
-    const fd = new FormData(form);
+    const kind = form.dataset.form; const fd = new FormData(form);
 
     if (kind === "auth") {
-      const email = String(fd.get("email") || "").trim();
-      const password = String(fd.get("password") || "");
+      const email = String(fd.get("email") || "").trim(); const password = String(fd.get("password") || "");
       state.authBusy = true; state.authError = ""; state.authMsg = ""; render();
       try {
         if (state.authMode === "signup") {
-          const { data, error } = await sb.auth.signUp({ email, password });
-          if (error) throw error;
-          if (!data.session) {
-            state.authMsg = "Pendaftaran berhasil. Cek email Anda untuk verifikasi lalu silakan masuk.";
-            state.authMode = "login";
-          } else {
-            await loadAccount(); return;
-          }
+          const { data, error } = await sb.auth.signUp({ email, password }); if (error) throw error;
+          if (!data.session) { state.authMsg = "Pendaftaran berhasil. Cek email Anda lalu silakan masuk."; state.authMode = "login"; }
+          else { await loadAccount(); return; }
         } else {
-          const { error } = await sb.auth.signInWithPassword({ email, password });
-          if (error) throw error;
+          const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) throw error;
           await loadAccount(); return;
         }
       } catch (err) { state.authError = err.message || "Autentikasi gagal"; }
@@ -1800,14 +1575,11 @@
     }
 
     if (kind === "onboarding") {
-      const name = String(fd.get("name") || "").trim();
-      const type = String(fd.get("type") || "general");
       state.authBusy = true; state.authError = ""; render();
       try {
-        const id = await rpc("bootstrap_tenant", { p_name: name, p_business_type: type });
+        const id = await rpc("bootstrap_tenant", { p_name: String(fd.get("name") || "").trim(), p_business_type: String(fd.get("type") || "general") });
         try { localStorage.setItem(ACTIVE_TENANT_KEY, id); } catch (_) {}
-        state.authBusy = false;
-        await loadAccount(); return;
+        state.authBusy = false; await loadAccount(); return;
       } catch (err) { state.authError = err.message; state.authBusy = false; render(); return; }
     }
 
@@ -1815,27 +1587,16 @@
       const f = state.prod.form; if (!f) return;
       state.prod.busy = true; state.prod.modalError = ""; renderModal();
       const base = {
-        tenant_id: tenantId(),
-        name: f.name.trim(),
-        sku: f.sku.trim() || null,
-        category_id: f.category_id || null,
-        price: Number(f.price),
-        cost_price: Number(f.cost) || 0,
-        track_stock: f.track_stock,
-        low_stock_threshold: f.track_stock && f.low !== "" ? Number(f.low) : null,
-        is_active: f.is_active
+        tenant_id: tenantId(), name: f.name.trim(), sku: f.sku.trim() || null, category_id: f.category_id || null,
+        price: Number(f.price), cost_price: Number(f.cost) || 0, track_stock: f.track_stock,
+        low_stock_threshold: f.track_stock && f.low !== "" ? Number(f.low) : null, is_active: f.is_active
       };
-      // Fix Lost Update: jangan kirim stock_qty saat UPDATE produk lama
       const res = f.id
         ? await sb.from("products").update(base).eq("id", f.id).eq("tenant_id", tenantId())
         : await sb.from("products").insert({ ...base, stock_qty: f.track_stock ? (Number(f.stock_qty) || 0) : 0 });
       state.prod.busy = false;
-      if (res.error) {
-        state.prod.modalError = res.error.code === "23505" ? "SKU sudah dipakai produk lain" : res.error.message;
-        renderModal(); return;
-      }
-      state.prod.form = null;
-      await loadProducts(); return;
+      if (res.error) { state.prod.modalError = res.error.code === "23505" ? "SKU sudah dipakai produk lain" : res.error.message; renderModal(); return; }
+      state.prod.form = null; await loadProducts(); return;
     }
 
     if (kind === "prod-stock-save") {
@@ -1843,58 +1604,33 @@
       const newQty = Number(state.prod.stockVal);
       if (!Number.isFinite(newQty)) { state.prod.modalError = "Angka stok tidak valid"; renderModal(); return; }
       state.prod.busy = true; state.prod.modalError = ""; renderModal();
-      try {
-        await rpc("adjust_stock", { p_product: p.id, p_new_qty: newQty, p_note: state.prod.stockNote || null });
-        state.prod.stockDialog = null;
-        await loadProducts();
-      } catch (err) {
-        state.prod.modalError = err.message;
-      }
+      try { await rpc("adjust_stock", { p_product: p.id, p_new_qty: newQty, p_note: state.prod.stockNote || null }); state.prod.stockDialog = null; await loadProducts(); }
+      catch (err) { state.prod.modalError = err.message; }
       state.prod.busy = false; renderModal(); return;
     }
 
     if (kind === "set-add-member") {
-      const email = String(fd.get("email") || "").trim();
-      const role = String(fd.get("role") || "cashier");
       state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
-      try {
-        await rpc("add_member_by_email", { p_tenant: tenantId(), p_email: email, p_role: role });
-        state.set.email = ""; state.set.ok = "Anggota tim disimpan";
-        await loadSettings();
-      } catch (err) { state.set.error = err.message; }
-      state.set.busy = false; renderPage(); return;
-    }
-
-    if (kind === "set-add-sender") {
-      const phone = String(fd.get("phone") || "").trim();
-      const label = String(fd.get("label") || "").trim();
-      state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
-      const { error } = await sb.from("whatsapp_senders").insert({ tenant_id: tenantId(), phone, label: label || null });
-      if (error) state.set.error = error.code === "23505" ? "Nomor sudah terdaftar" : error.message;
-      else { state.set.phone = ""; state.set.label = ""; state.set.ok = "Nomor WhatsApp ditambahkan"; await loadSettings(); }
+      try { await rpc("add_member_by_email", { p_tenant: tenantId(), p_email: String(fd.get("email") || "").trim(), p_role: String(fd.get("role") || "cashier") }); state.set.email = ""; state.set.ok = "Anggota tim disimpan"; await loadSettings(); }
+      catch (err) { state.set.error = err.message; }
       state.set.busy = false; renderPage(); return;
     }
 
     if (kind === "set-new-biz") {
-      const name = String(fd.get("name") || "").trim();
-      const type = String(fd.get("type") || "general");
       state.set.busy = true; state.set.error = ""; state.set.ok = ""; renderPage();
       try {
-        const id = await rpc("bootstrap_tenant", { p_name: name, p_business_type: type });
+        const id = await rpc("bootstrap_tenant", { p_name: String(fd.get("name") || "").trim(), p_business_type: String(fd.get("type") || "general") });
         try { localStorage.setItem(ACTIVE_TENANT_KEY, id); } catch (_) {}
-        state.set.showNewBiz = false;
-        state.set.busy = false;
-        await loadAccount(); return;
+        state.set.showNewBiz = false; state.set.busy = false; await loadAccount(); return;
       } catch (err) { state.set.error = err.message; state.set.busy = false; renderPage(); return; }
     }
   });
 
-  /* ───────────────────────── INIT & AUTH LISTENER ───────────────────────── */
+  /* ───────────────────────── INIT ───────────────────────── */
   state.route = routeFromHash();
   sb.auth.onAuthStateChange((event) => {
     if (event === "SIGNED_OUT") {
-      clearPageSubscriptions();
-      state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth";
+      clearPageSubscriptions(); state.user = null; state.memberships = []; state.activeId = null; state.boot = "auth";
       closeAllModals(); render();
     }
   });
